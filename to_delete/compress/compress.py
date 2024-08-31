@@ -8,7 +8,8 @@ from win32_setctime import setctime
 from PIL import Image
 import sys
 sys.path.append('..')
-from utils.metaio import get_exif, set_exif, preserve_timestamp
+from utils.metaio import get_exif, set_exif
+from utils.image_utils import check_valid_image, read_image_from_path
 
 if not os.path.isdir('./input'):
 	print('Input Folder not present')
@@ -34,7 +35,6 @@ for root, dirs, files in os.walk("input", topdown=False):
 	for name in files:
 		full_path = os.path.join(root, name)[6:]
 		print(full_path, flush = True)
-		name = name.lower()
 		if not (name.lower().endswith('.gif') or name.lower().endswith('.jpeg') or name.lower().endswith('.jpg') or name.lower().endswith('.png') or name.lower().endswith('.bmp') or name.lower().endswith('.tif')):
 			continue
 		img = Image.open('input/' + full_path)
@@ -42,7 +42,6 @@ for root, dirs, files in os.walk("input", topdown=False):
 		output_path = 'output/' + full_path.rsplit('.',1)[0] + '.jpg'
 		img.save(output_path, 'JPEG', quality = scale)
 		set_exif(output_path, exif)
-		preserve_timestamp('input/' + full_path, output_path)
 		
 
 print('\n\n\nResized Sucessfully!')

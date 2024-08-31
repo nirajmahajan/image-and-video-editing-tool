@@ -13,7 +13,8 @@ import datetime
 
 import sys
 sys.path.append('..')
-from utils.metaio import get_exif, set_exif, preserve_timestamp
+from utils.metaio import get_exif, set_exif
+from utils.image_utils import check_valid_image, read_image_from_path
 
 monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
@@ -38,7 +39,7 @@ for root, dirs, files in os.walk("input", topdown=False):
 for root, dirs, files in os.walk("input", topdown=False):
 	for name in files:
 		full_path = os.path.join(root, name)[6:]
-		if not (name.lower().endswith('.gif') or name.lower().endswith('.jpeg') or name.lower().endswith('.jpg') or name.lower().endswith('.png') or name.lower().endswith('.bmp') or name.lower().endswith('.tif')):
+		if not check_valid_image(name):
 			continue
 		exif = get_exif('input/' + full_path)
 		pimg = Image.open('input/' + full_path).convert('RGB')
@@ -73,7 +74,6 @@ for root, dirs, files in os.walk("input", topdown=False):
 
 		set_exif(newpath, exif)
 
-		preserve_timestamp('input/' + full_path, newpath)
 	
 
 print('\n\n\nFrame Added Sucessfully!')
