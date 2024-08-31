@@ -84,7 +84,7 @@ for root, dirs, files in os.walk("input", topdown=False):
 	for name in files:
 		name = name.lower()
 		full_path = os.path.join(root, name)[6:]
-		if not (name.endswith('.gif') or name.endswith('.jpeg') or name.endswith('.jpg') or name.endswith('.png') or name.endswith('.bmp') or name.endswith('.tif')):
+		if not (name.lower().endswith('.gif') or name.lower().endswith('.jpeg') or name.lower().endswith('.jpg') or name.lower().endswith('.png') or name.lower().endswith('.bmp') or name.lower().endswith('.tif')):
 			continue
 		img = cv.imread('input/' + full_path)
 		exif = get_exif('input/' + full_path)

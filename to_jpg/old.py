@@ -54,22 +54,22 @@ for root, dirs, files in os.walk("input", topdown=False):
 		print(full_path)
 		name = name.lower()
 		if not (
-				name.endswith('.gif') or 
-				name.endswith('.jpeg') or 
-				name.endswith('.jpg') or 
-				name.endswith('.png') or 
-				name.endswith('.bmp') or 
-				name.endswith('.tif') or 
-				name.endswith('.heic') or 
-				name.endswith('.nef')
+				name.lower().endswith('.gif') or 
+				name.lower().endswith('.jpeg') or 
+				name.lower().endswith('.jpg') or 
+				name.lower().endswith('.png') or 
+				name.lower().endswith('.bmp') or 
+				name.lower().endswith('.tif') or 
+				name.lower().endswith('.heic') or 
+				name.lower().endswith('.nef')
 			):
 			continue
 		
-		if name.endswith('.nef'):
+		if name.lower().endswith('.nef'):
 			im_array = rawpy.imread(f'input/{full_path}').postprocess()
 			img = Image.fromarray(im_array)
 		else:
-			if name.endswith('.heic'):
+			if name.lower().endswith('.heic'):
 				from pillow_heif import register_heif_opener
 				register_heif_opener()
 			img = Image.open('input/' + full_path)

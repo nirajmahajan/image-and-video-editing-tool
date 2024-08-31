@@ -9,28 +9,16 @@ import time
 import scipy
 import scipy.ndimage
 from win32_setctime import setctime
-import piexif
-from GPSPhoto import gpsphoto
 import datetime
+
+import sys
+sys.path.append('..')
+from utils.metaio import get_exif, set_exif, preserve_timestamp
 
 monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
 ]
 
-def get_exif(path):
-	if path.endswith('.heic'):
-		import pillow_heif
-		heif_file = pillow_heif.read_heif(path)
-		dictionary=heif_file.info
-		exif=dictionary['exif']
-	else:
-		img =  Image.open(path)
-		exif = img.getexif()
-	return exif
-
-def set_exif(path,exif_dict):
-	img = Image.open(path)
-	img.save(path, "jpeg", exif = exif)
 
 
 if not os.path.isdir('./input'):
@@ -50,14 +38,9 @@ for root, dirs, files in os.walk("input", topdown=False):
 for root, dirs, files in os.walk("input", topdown=False):
 	for name in files:
 		full_path = os.path.join(root, name)[6:]
-		if not (name.endswith('.gif') or name.endswith('.jpeg') or name.endswith('.jpg') or name.endswith('.png') or name.endswith('.bmp') or name.endswith('.tif')):
+		if not (name.lower().endswith('.gif') or name.lower().endswith('.jpeg') or name.lower().endswith('.jpg') or name.lower().endswith('.png') or name.lower().endswith('.bmp') or name.lower().endswith('.tif')):
 			continue
 		exif = get_exif('input/' + full_path)
-		access_timestamp = os.path.getatime('input/' + full_path)
-		mod_timestamp = os.path.getmtime('input/' + full_path)
-		dt = datetime.datetime.fromtimestamp(mod_timestamp)
-		timestamp = str(dt.day) + " " + monthNames[dt.month-1] + ", " + str(dt.year)
-		create_timestamp = os.path.getctime('input/' + full_path)
 		pimg = Image.open('input/' + full_path).convert('RGB')
 		img = np.array(pimg)
 		print(full_path)
@@ -86,13 +69,11 @@ for root, dirs, files in os.walk("input", topdown=False):
 		img2[:,-padc:] = 0
 		img2[padr*2:padr*2+imr,padc*2:padc*2+imc] = img
 		pimg = Image.fromarray(img2)
-		pimg.save(newpath, quality = 95, subsampling = 0)
+		pimg.save(newpath, 'JPEG', quality = 92, subsampling = 0)
 
 		set_exif(newpath, exif)
 
-		os.utime(newpath, (access_timestamp, mod_timestamp))
-		setctime(newpath, create_timestamp)
-
+		preserve_timestamp('input/' + full_path, newpath)
 	
 
 print('\n\n\nFrame Added Sucessfully!')

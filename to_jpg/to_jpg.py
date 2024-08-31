@@ -3,36 +3,14 @@ import cv2 as cv
 import os
 import time
 import datetime
-import exiftool
-from win32_setctime import setctime
 import rawpy
 import subprocess
 import json
 from PIL import Image
+import sys
+sys.path.append('..')
+from utils.metaio import get_exif, set_exif, preserve_timestamp
 
-def get_exif(path):
-    """
-    Get EXIF metadata from an image file.
-    
-    :param path: Path to the image file.
-    :return: A dictionary of EXIF metadata.
-    """
-    with exiftool.ExifToolHelper() as et:
-        metadata = et.get_metadata(path)[0]
-        return metadata
-
-def set_exif(path, exif_dict):
-    """
-    Set EXIF metadata on an image file.
-    
-    :param path: Path to the image file.
-    :param exif_dict: A dictionary of EXIF metadata to set.
-    """
-    with exiftool.ExifToolHelper() as et:
-        # Build the metadata list for exiftool
-        metadata = [f'-{key}={value}' for key, value in exif_dict.items() if key.startswith("EXIF") or key.startswith("MAKER")]
-        et.execute(*metadata, path)
-        
 if not os.path.isdir('./input'):
 	print('Input Folder not present')
 	os._exit(-1)
@@ -53,33 +31,29 @@ for root, dirs, files in os.walk("input", topdown=False):
 		print(full_path)
 		name = name.lower()
 		if not (
-				name.endswith('.gif') or 
-				name.endswith('.jpeg') or 
-				name.endswith('.jpg') or 
-				name.endswith('.png') or 
-				name.endswith('.bmp') or 
-				name.endswith('.tif') or 
-				name.endswith('.heic') or 
-				name.endswith('.nef')):
+				name.lower().endswith('.gif') or 
+				name.lower().endswith('.jpeg') or 
+				name.lower().endswith('.jpg') or 
+				name.lower().endswith('.png') or 
+				name.lower().endswith('.bmp') or 
+				name.lower().endswith('.tif') or 
+				name.lower().endswith('.heic') or 
+				name.lower().endswith('.nef')):
 			continue
-		if name.endswith('.nef'):
+		if name.lower().endswith('.nef'):
 			# Process .NEF files with rawpy
 			im_array = rawpy.imread('input/' + full_path).postprocess()
 			img = Image.fromarray(im_array)
 		else:
-			if name.endswith('.heic'):
+			if name.lower().endswith('.heic'):
 				from pillow_heif import register_heif_opener
 				register_heif_opener()
 			img = Image.open('input/' + full_path)
 		exif = get_exif('input/' + full_path)
-		access_timestamp = os.path.getatime('input/' + full_path)
-		mod_timestamp = os.path.getmtime('input/' + full_path)
-		create_timestamp = os.path.getctime('input/' + full_path)
 		nameonly = '.'.join(full_path.split('.')[:-1])
-		img.save('output/' + nameonly + '.jpg')
+		img.save('output/' + nameonly + '.jpg', 'JPEG', quality = 92)
 		set_exif('output/' + nameonly + '.jpg', exif)
-		os.utime('output/' + nameonly + '.jpg', (access_timestamp, mod_timestamp))
-		setctime('output/' + nameonly + '.jpg', create_timestamp)
+		preserve_timestamp('input/' + full_path, 'output/' + nameonly + '.jpg')
 
 print('\n\n\nConverted Sucessfully!')
 time.sleep(1.2)

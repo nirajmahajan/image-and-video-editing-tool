@@ -7,20 +7,9 @@ from win32_setctime import setctime
 import piexif
 from PIL import Image
 
-def get_exif(path):
-	if path.endswith('.heic'):
-		import pillow_heif
-		heif_file = pillow_heif.read_heif(path)
-		dictionary=heif_file.info
-		exif=dictionary['exif']
-	else:
-		img =  Image.open(path)
-		exif = img.getexif()
-	return exif
-
-def set_exif(path,exif_dict):
-	img = Image.open(path)
-	img.save(path, "jpeg", exif = exif)
+import sys
+sys.path.append('..')
+from utils.metaio import get_exif, set_exif, preserve_timestamp
 
 if not os.path.isdir('./input'):
 	print('Input Folder not present')
@@ -41,18 +30,15 @@ for root, dirs, files in os.walk("input", topdown=False):
 		full_path = os.path.join(root, name)[6:]
 		print(full_path, flush = True)
 		name = name.lower()
-		if not (name.endswith('.gif') or name.endswith('.jpeg') or name.endswith('.jpg') or name.endswith('.png') or name.endswith('.bmp') or name.endswith('.tif')):
+		if not (name.lower().endswith('.gif') or name.lower().endswith('.jpeg') or name.lower().endswith('.jpg') or name.lower().endswith('.png') or name.lower().endswith('.bmp') or name.lower().endswith('.tif')):
 			continue
 		img = cv.imread('input/' + full_path)
 		exif = get_exif('input/' + full_path)
-		access_timestamp = os.path.getatime('input/' + full_path)
-		mod_timestamp = os.path.getmtime('input/' + full_path)
-		create_timestamp = os.path.getctime('input/' + full_path)
 		height, width, _ = img.shape
-		cv.imwrite('output/' + full_path[:-4] + '.jpg', img[:,:,:3], [int(cv.IMWRITE_JPEG_QUALITY), 95])
-		set_exif('output/' + full_path[:-4] + '.jpg', exif)
-		os.utime('output/' + full_path[:-4] + '.jpg', (access_timestamp, mod_timestamp))
-		setctime('output/' + full_path[:-4] + '.jpg', create_timestamp)
+		output_path = 'output/' + full_path.rsplit('.',1)[0] + '.jpg'
+		cv.imwrite(output_path, img[:,:,:3], [int(cv.IMWRITE_JPEG_QUALITY), 95])
+		set_exif(output_path, exif)
+		preserve_timestamp('input/' + full_path, output_path)
 
 print('\n\n\nConverted Sucessfully!')
 time.sleep(1.2)
