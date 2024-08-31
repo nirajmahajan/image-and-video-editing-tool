@@ -81,13 +81,18 @@ class ImageProcessingMaster(object):
                 yeartaken, monthtaken, datetaken = date_taken.split(' ')[0].split(':')
                 yeartaken, monthtaken, datetaken = int(yeartaken), int(monthtaken), int(datetaken)
             except Exception as e:
-                try:
-                    assert(self.config['add_text']['self_add_date'])
-                    datetaken, monthtaken, yeartaken = self.config['add_text']['set_date_if_absent'].split(':')
-                    yeartaken, monthtaken, datetaken = int(yeartaken), int(monthtaken), int(datetaken)
-                except Exception as e:
-                    return None
+                return None, None
             timestamp = str(datetaken) + " " + self.monthNames[monthtaken-1] + ", " + str(yeartaken)
+            forced_date_for_exif = None
+        elif self.config['add_text']['force_add_date']:
+            datetaken, monthtaken, yeartaken = self.config['add_text']['force_add_date_value'].split(':')
+            forced_date_for_exif = f"{yeartaken}:{monthtaken}:{datetaken} 00:00:00.00"
+            yeartaken, monthtaken, datetaken = int(yeartaken), int(monthtaken), int(datetaken)
+            timestamp = str(datetaken) + " " + self.monthNames[monthtaken-1] + ", " + str(yeartaken)
+        else:
+            forced_date_for_exif = None
+                
+
         imc, imr = img.size
 
         thickness = (max(imc, imr)//70)+2
@@ -102,7 +107,7 @@ class ImageProcessingMaster(object):
             lxr, lyr = get_text_dimensions(crstr + " RVM", fnt)
         else:
             lxr, lyr = 0,0
-        if self.config["add_text"]["add_date"]:
+        if self.config["add_text"]["add_date"] or self.config['add_text']['force_add_date']:
             lxt, lyt = get_text_dimensions(timestamp, fnt)
         else:
             lxt, lyt = 0,0
@@ -129,10 +134,10 @@ class ImageProcessingMaster(object):
             draw.text(t1, self.config["add_text"]["add_location"], font=fnt2, fill=fontColor, align = "center")
         t0 = (t0[0], t0[1] + lyl*1.1)
         t1 = (t0[0] + (lx-lxt)//2, t0[1])
-        if self.config["add_text"]["add_date"]:
+        if self.config["add_text"]["add_date"] or self.config['add_text']['force_add_date']:
             draw.text(t1, timestamp, font=fnt, fill=fontColor, align = "center")
 
-        return img
+        return img, forced_date_for_exif
         
     def apply_frame(self,img):
         original_width, original_height = img.size
@@ -166,7 +171,19 @@ class ImageProcessingMaster(object):
         date_taken = exif.get('EXIF:DateTimeOriginal', None)
         img = read_image_from_path(curr_image_path)
 
-        img = self.apply_text(img, date_taken)
+        img, forced_date_for_exif = self.apply_text(img, date_taken)
+
+        if forced_date_for_exif is not None:
+            exif['EXIF:ModifyDate'] = forced_date_for_exif
+            exif['EXIF:DateTimeOriginal'] = forced_date_for_exif
+            exif['EXIF:CreateDate'] = forced_date_for_exif
+            exif['XMP:CreateDate'] = forced_date_for_exif
+            exif['XMP:DateCreated'] = forced_date_for_exif
+            exif['XMP:ModifyDate'] = forced_date_for_exif
+            exif['XMP:DateTimeOriginal'] = forced_date_for_exif
+            exif['Composite:SubSecModifyDate'] = forced_date_for_exif
+            exif['Composite:SubSecCreateDate'] = forced_date_for_exif
+            exif['Composite:SubSecDateTimeOriginal'] = forced_date_for_exif
 
         if img is None:
             no_date_path = os.path.join(self.no_date_folder, self.list_of_images[idx])
@@ -192,12 +209,13 @@ class ImageProcessingMaster(object):
 
 
     def run_all(self):
-        # for i in range(len(self.list_of_images)):
-        #     self.run_on_one(i)
-        num_processes = min(multiprocessing.cpu_count(), len(self.list_of_images))  # Use number of CPU cores or number of images, whichever is smaller
-        # num_processes = 1
-        print(f"Using {num_processes} processes")
-        
-        with multiprocessing.Pool(num_processes) as pool:
-            # Wrap `run_on_one` with `tqdm` to show progress
-            list(tqdm(pool.imap(self.run_on_one, range(len(self.list_of_images))), total=len(self.list_of_images)))
+        if self.config['num_procs'] == 1:
+            for i in tqdm(range(len(self.list_of_images)), total = len(self.list_of_images)):
+                self.run_on_one(i)
+        else:
+            num_processes = self.config['num_procs']
+            print(f"Using {num_processes} processes")
+            
+            with multiprocessing.Pool(num_processes) as pool:
+                # Wrap `run_on_one` with `tqdm` to show progress
+                list(tqdm(pool.imap_unordered(self.run_on_one, range(len(self.list_of_images))), total=len(self.list_of_images)))
