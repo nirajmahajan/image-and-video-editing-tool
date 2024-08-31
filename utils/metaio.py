@@ -30,7 +30,6 @@ def set_exif(path, exif_dict):
         # Build the metadata list for exiftool
         metadata = [f'-{key}={value}' for key, value in exif_dict.items()]
         metadata.append('-overwrite_original')
-        print(path)
         et.execute(*metadata, path)
 
 def preserve_timestamp(src, dst, date_taken, override = None):

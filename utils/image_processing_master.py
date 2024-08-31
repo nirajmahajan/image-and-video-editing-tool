@@ -192,11 +192,12 @@ class ImageProcessingMaster(object):
 
 
     def run_all(self):
-        for i in range(len(self.list_of_images)):
-            self.run_on_one(i)
-        # num_processes = min(multiprocessing.cpu_count(), len(self.list_of_images))  # Use number of CPU cores or number of images, whichever is smaller
+        # for i in range(len(self.list_of_images)):
+        #     self.run_on_one(i)
+        num_processes = min(multiprocessing.cpu_count(), len(self.list_of_images))  # Use number of CPU cores or number of images, whichever is smaller
         # num_processes = 1
+        print(f"Using {num_processes} processes")
         
-        # with multiprocessing.Pool(num_processes) as pool:
-        #     # Wrap `run_on_one` with `tqdm` to show progress
-        #     list(tqdm(pool.imap(self.run_on_one, range(len(self.list_of_images))), total=len(self.list_of_images)))
+        with multiprocessing.Pool(num_processes) as pool:
+            # Wrap `run_on_one` with `tqdm` to show progress
+            list(tqdm(pool.imap(self.run_on_one, range(len(self.list_of_images))), total=len(self.list_of_images)))
