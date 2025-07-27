@@ -204,6 +204,8 @@ class ImageProcessingMaster(object):
         else:
             compression_factor = 75
 
+        if img.mode == 'RGBA':
+            img = img.convert('RGB')
         img.save(curr_output_path, 'JPEG', quality = compression_factor)
         set_exif(curr_output_path, exif)
 
@@ -213,7 +215,7 @@ class ImageProcessingMaster(object):
             for i in tqdm(range(len(self.list_of_images)), total = len(self.list_of_images)):
                 self.run_on_one(i)
         else:
-            num_processes = self.config['num_procs']
+            num_processes = min(self.config['num_procs'], len(self.list_of_images))
             print(f"Using {num_processes} processes")
             
             with multiprocessing.Pool(num_processes) as pool:

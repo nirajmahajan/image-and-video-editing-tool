@@ -76,7 +76,7 @@ class ConfigUI(tk.Tk):
             'black', 'white', 'blue', 'light_blue', 'dark_green', 'green',
             'yellow', 'orange', 'pink', 'violet'])
         self.colour_entry.grid(row=3, column=1)
-        self.colour_entry.set('blue')
+        self.colour_entry.set('white')
 
         # Add Text - Add RVM
         self.add_rvm_var = tk.BooleanVar(value=False)
