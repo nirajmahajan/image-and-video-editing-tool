@@ -24,3 +24,5 @@
 *.gz
 *.DS_STore
 __pycache__/
+input/
+no_date/
