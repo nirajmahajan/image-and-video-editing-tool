@@ -44,6 +44,8 @@ QSS = f"""
 #strong {{ font-weight: 600; }}
 #strongwarn {{ font-weight: 600; color: {WARN}; }}
 #smallwarn {{ color: {WARN}; font-size: 12px; }}
+#smalledit {{ color: {ACCENT_DARK}; font-size: 12px; }}
+#edit {{ color: {ACCENT_DARK}; }}
 #placeitem {{ background: transparent; border-radius: 8px; }}
 #placeon {{ background: {ACCENT_SOFT}; border-radius: 8px; }}
 #placedrop {{ background: {ACCENT_SOFT}; border: 1px dashed {ACCENT}; border-radius: 8px; }}
@@ -164,6 +166,8 @@ ICONS = {
     "trash": '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>',
     "drop": '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/>',
     "edit": '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    "video": '<rect x="3" y="6" width="12.5" height="12" rx="2.5"/><path d="M15.5 10.5l5.5-3.2v9.4l-5.5-3.2z"/>',
+    "crop": '<path d="M6.5 3v12.5a2 2 0 0 0 2 2H21M3 6.5h12.5a2 2 0 0 1 2 2V21"/>',
     "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 }
 

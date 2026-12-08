@@ -475,7 +475,7 @@ class EditLinesDialog(Sheet):
         return add
 
 
-def _mark(glyph: str, fg: str, bg: str) -> QLabel:
+def status_mark(glyph: str, fg: str, bg: str) -> QLabel:
     """A soft disc with an icon on it, beside a dialog's title."""
     side, ratio = 48, 2
     pm = QPixmap(side * ratio, side * ratio)
@@ -516,7 +516,7 @@ class DoneDialog(Sheet):
     def __init__(self, parent: QWidget | None, summary: RunSummary, look: int) -> None:
         """`look` counts the photos the "Show the N photos" button shows."""
         ended = summary.stopped or summary.error is not None
-        mark = _mark("stop", WARN, WARN_SOFT) if ended else _mark("check", OK, OK_SOFT)
+        mark = status_mark("stop", WARN, WARN_SOFT) if ended else status_mark("check", OK, OK_SOFT)
         super().__init__(parent, "Stopped" if ended else "All done", 500, f"Saved to {summary.out_root}", mark)
         self.action: DoneAction | None = None
         self.buttons_by_action: dict[DoneAction, QPushButton] = {}

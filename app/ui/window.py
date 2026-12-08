@@ -1,4 +1,6 @@
-"""The main window: top bar, sources on the left, photos in the middle, settings on the right, a bottom bar."""
+"""The main window: a top bar with the Photos and Videos tabs over the workspace each one shows.
+
+Photos has its sources on the left, photos in the middle, settings on the right and a bottom bar."""
 
 from __future__ import annotations
 
@@ -21,7 +23,8 @@ from app.ui.settings_panel import SettingsPanel
 from app.ui.sources import SourcesPanel, count_text, duration_text, size_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
 from app.ui.views import PhotosPanel
-from app.ui.workers import BatchWorker, Change, PreviewWorker, SessionWorker, ThumbLoader
+from app.ui.videos import VideosWorkspace
+from app.ui.workers import BatchWorker, Change, PreviewWorker, SessionWorker, ThumbLoader, VideoWorker
 from app.workspace.groups import source_groups
 from app.workspace.prefs import PRESETS, preset_changed
 from app.workspace.run import RunSummary
@@ -61,6 +64,7 @@ class MainWindow(QWidget):
         self.closed = False
         self.run_states: dict[Path, State] = {}
         self.error: str | None = None
+        self.videos: VideosWorkspace | None = None  # made the first time its tab is opened
         self.setObjectName("root")
         self.setWindowTitle(APP_TITLE)
         self.setMinimumSize(*MIN_SIZE)
@@ -74,7 +78,12 @@ class MainWindow(QWidget):
         self.settings = SettingsPanel(previews, towns)
         body = row(self.sources, self.centre, self.settings, spacing=14, margins=(14, 14, 14, 14))
         body.setStretch(1, 1)
-        self.setLayout(column(self._top_bar(), body, self._bottom_bar(), spacing=0))
+        top = self._top_bar()
+        photos_page = QWidget()
+        photos_page.setLayout(column(body, self._bottom_bar(), spacing=0))
+        self.workspaces = QStackedWidget()
+        self.workspaces.addWidget(photos_page)
+        self.setLayout(column(top, self.workspaces, spacing=0))
 
         self.sources.add_requested.connect(self.add_inputs)
         self.sources.remove_requested.connect(self.remove_inputs)
@@ -103,19 +112,44 @@ class MainWindow(QWidget):
     # ------------------------------------------------------------------ building
     def _top_bar(self) -> QFrame:
         self.photos_tab, self.videos_tab = QToolButton(), QToolButton()
-        for tab, text, on in ((self.photos_tab, "Photos", True), (self.videos_tab, "Videos  ·  coming later", False)):
+        for i, (tab, text) in enumerate(((self.photos_tab, "Photos"), (self.videos_tab, "Videos"))):
             tab.setObjectName("tab")
             tab.setText(text)
             tab.setCheckable(True)
-            tab.setChecked(on)
-            tab.setEnabled(on)
+            tab.setChecked(i == 0)
+            tab.clicked.connect(lambda _c=False, i=i: self.show_workspace(i))
         self.preset = combo(*PRESETS)
         self.preset.setMinimumWidth(190)
         self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.preset_label = label("Preset", "muted")
         bar = boxed(row(label(APP_TITLE, "app"), 28, self.photos_tab, self.videos_tab, None,
-                        label("Preset", "muted"), self.preset, spacing=18, margins=(20, 0, 16, 0)), "topbar")
+                        self.preset_label, self.preset, spacing=18, margins=(20, 0, 16, 0)), "topbar")
         bar.setFixedHeight(54)
         return bar
+
+    def show_workspace(self, index: int) -> None:
+        """0 is Photos, 1 is Videos."""
+        if index == 1 and self.videos is None:
+            self.videos = VideosWorkspace(VideoWorker())
+            self.videos.running_changed.connect(self._videos_running)
+            self.workspaces.addWidget(self.videos)
+            self._lock_videos()
+        self.workspaces.setCurrentIndex(index)
+        self.photos_tab.setChecked(index == 0)
+        self.videos_tab.setChecked(index == 1)
+        for w in (self.preset_label, self.preset):
+            w.setVisible(index == 0)
+
+    def _videos_running(self, running: bool) -> None:
+        if not running and self.closing:
+            self.close()
+            return
+        self._refresh()
+
+    def _lock_videos(self) -> None:
+        if self.videos is not None:
+            busy = self.planning or self.batches.running
+            self.videos.set_blocked("Videos can be made once the photos are done." if busy else None)
 
     def _drop_zone(self) -> QFrame:
         big = QLabel()
@@ -203,8 +237,13 @@ class MainWindow(QWidget):
 
     def dropEvent(self, e: QDropEvent) -> None:  # noqa: N802
         paths = [Path(u.toLocalFile()) for u in e.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            e.acceptProposedAction()
+        if not paths:
+            return
+        e.acceptProposedAction()
+        if self.videos is not None and self.workspaces.currentWidget() is self.videos:
+            if not self.videos.worker.running:
+                self.videos.add_videos_from(paths)
+        else:
             self.add_inputs(paths)
 
     def closeEvent(self, e: QCloseEvent) -> None:  # noqa: N802
@@ -215,8 +254,17 @@ class MainWindow(QWidget):
                 self.stop_run()
             e.ignore()
             return
+        if self.videos is not None and self.videos.worker.running:
+            if self.closing or self.confirm("Stop and quit?", "The video being made is left unfinished, and nothing "
+                                            "half-made is kept.", "Stop and quit"):
+                self.closing = True
+                self.videos.stop_run()
+            e.ignore()
+            return
         self.closed = True
         self.worker.close()
+        if self.videos is not None:
+            self.videos.shutdown()
         e.accept()
 
     # ------------------------------------------------------------------ running the batch
@@ -297,6 +345,7 @@ class MainWindow(QWidget):
         self.sources.set_running(on)
         self.preset.setEnabled(not on)
         self.setAcceptDrops(not on)
+        self._lock_videos()
         self._refresh()
 
     # ------------------------------------------------------------------ questions, replaced in tests
@@ -368,4 +417,8 @@ class MainWindow(QWidget):
         self.space.setText(text)
         self.space.setObjectName("warn" if warn else "muted")
         self.space.style().polish(self.space)
-        self.start.setEnabled(ready and photos > 0 and not self.planning and not self.batches.running)
+        videos_running = self.videos is not None and self.videos.worker.running
+        if videos_running and ready and not self.error:
+            self.status.setText(f"{count_text(photos)}  ·  Photos can be processed once the videos are done.")
+        self.start.setEnabled(ready and photos > 0 and not self.planning and not self.batches.running
+                              and not videos_running)

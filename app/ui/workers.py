@@ -1,4 +1,5 @@
-"""Work that must stay off the UI thread: the session's scans and changes, thumbnails, previews and the batch."""
+"""Work that must stay off the UI thread: the session's scans and changes, thumbnails, previews, the batch and
+the videos."""
 
 from __future__ import annotations
 
@@ -6,6 +7,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -21,6 +23,8 @@ from app.jobs.plan import Batch, PlanError
 from app.jobs.report import write_report
 from app.jobs.scheduler import run_batch
 from app.ui.theme import to_qimage
+from app.video.model import Cancelled as VideoCancelled
+from app.video.model import Item, RenderResult, VideoError, VideoSettings
 from app.workspace.preview import Previewer
 from app.workspace.run import RunSummary
 from app.workspace.session import Session
@@ -284,3 +288,72 @@ class BatchWorker(QObject):
         self.running = False
         self.finished.emit(RunSummary(tuple(results), len(batch.photos) + len(batch.copies), batch.out_root, report,
                                       time.monotonic() - started, self._cancel.is_set(), error))
+
+
+@dataclass(frozen=True)
+class VideoRun:
+    """What a video run made, as the done dialog shows it."""
+
+    results: tuple[RenderResult, ...]
+    out_root: Path
+    elapsed: float
+    stopped: bool
+    error: str | None
+
+
+VideoJob = tuple[Sequence[Item], Path]  # what goes into one output, and where it is saved
+Render = Callable[[Sequence[Item], Path, VideoSettings, Callable[[str, float], None], threading.Event], RenderResult]
+
+
+class VideoWorker(QObject):
+    """Makes the videos of a run one after another on its own thread; `stop` ends the one being made."""
+
+    progress = Signal(str, float, int, int)  # stage, 0..1 over the whole run, video number, videos in all
+    finished = Signal(object)  # VideoRun
+
+    def __init__(self, render: Render | None = None) -> None:
+        super().__init__()
+        self._render = render
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.running = False  # false again before `finished` is sent
+
+    def start(self, jobs: Sequence[VideoJob], settings: VideoSettings, out_root: Path) -> None:
+        if self.running:
+            raise RuntimeError("videos are already being made")
+        self.running = True
+        self._cancel.clear()
+        self._thread = threading.Thread(target=self._run, args=(list(jobs), settings, out_root), name="videos",
+                                        daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._cancel.set()
+
+    def wait(self) -> None:
+        if self._thread is not None:
+            self._thread.join()
+
+    def _run(self, jobs: list[VideoJob], settings: VideoSettings, out_root: Path) -> None:
+        from app.video.render import render
+
+        make = self._render or render
+        started, results, error = time.monotonic(), [], None
+        for i, (items, dst) in enumerate(jobs):
+            def progress(stage: str, fraction: float, i: int = i) -> None:
+                self.progress.emit(stage, (i + min(1.0, max(0.0, fraction))) / len(jobs), i, len(jobs))
+
+            try:
+                results.append(make(items, dst, settings, progress, self._cancel))
+            except VideoCancelled:
+                break
+            except VideoError as e:
+                error = f"{dst.name}: {e}"
+                break
+            except Exception as e:
+                log.exception("Making %s failed", dst.name)
+                error = f"{dst.name}: something went wrong: {e}"
+                break
+        self.running = False
+        self.finished.emit(VideoRun(tuple(results), out_root, time.monotonic() - started, self._cancel.is_set(),
+                                    error))

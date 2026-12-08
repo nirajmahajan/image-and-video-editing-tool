@@ -373,5 +373,12 @@ def test_narrow_window_shows_icons_named_in_tooltips(loaded, root):
     assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("Timeline", "", "Set place…")
     assert panel.actionbar.sizeHint().width() <= panel.selbar.width()
     loaded.resize(1440, 900)
-    wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+    def widths() -> str:
+        m = panel.layout().contentsMargins()
+        beside = [w.sizeHint().width() for w in (panel.device, panel.count_label, panel.show_all) if not w.isHidden()]
+        return (f"window {loaded.width()}, room {panel.width() - m.left() - m.right()}, views "
+                f"{panel.views.wide_width()}, beside {beside}, font {panel.font().family()}")
+
+    wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon, describe=widths)
     assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("", "Set place…", "")

@@ -36,9 +36,13 @@ def test_starts_empty(window):
     assert window.sources.out_label.text() == "Chosen after adding photos"
 
 
-def test_videos_tab_disabled(window):
-    assert window.photos_tab.isChecked() and window.photos_tab.isEnabled()
-    assert not window.videos_tab.isEnabled()
+def test_videos_tab_switches_workspace_and_hides_the_photo_preset(window):
+    assert window.photos_tab.isChecked() and window.videos is None
+    window.videos_tab.click()
+    assert window.workspaces.currentWidget() is window.videos and window.videos_tab.isChecked()
+    assert not window.photos_tab.isChecked() and window.preset.isHidden()
+    window.photos_tab.click()
+    assert window.workspaces.currentIndex() == 0 and not window.preset.isHidden()
 
 
 def test_add_folder_scans_and_shows_count(window, root):
