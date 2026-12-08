@@ -116,3 +116,21 @@ Grid: `1.04**k` for k = −30…28, rounded to 6 decimals: 59 distances from 0.3
 - Measure memory and time on Windows, and build fssimu2 for both `x86_64` baseline and `x86_64_v3` with selection at run time.
 - Keep C++ objects with destructors out of the `setjmp`/`longjmp` span in the jpegli wrapper.
 - `jpegliwrap.dll` needs MSVCP140 and VCRUNTIME140. The CI runner has them installed, so the selftest doesn't show whether the bundle carries them. Link the MSVC runtime statically and check the DLL's imports in CI.
+
+## Phase 1 exit check: memory and time
+
+`tools/measure.py` runs the default settings (Auto, Classic frame, stamp) on each sample in a fresh process, after the tests in CI (run 48080048543). Peak is the process's peak working set on Windows and peak resident size on macOS.
+
+| Sample | Windows x64, 4 cores (CI) | macOS arm64 (CI) |
+|---|---|---|
+| Pixel DNG 11.4 MP, developed 16-bit | 5.7 s, 277 MB | 6.4 s, 665 MB |
+| Ultra HDR JPEG 12.5 MP, Display P3 | 9.2 s, 256 MB | 10.3 s, 454 MB |
+| Sony ARW 24.3 MP, developed 16-bit | 9.4 s, 521 MB | 11.0 s, 1058 MB |
+| Nikon NEF 45.7 MP, full-size preview | 11.9 s, 648 MB | 13.5 s, 923 MB |
+| JPEG 108 MP | 21.7 s, 1466 MB | 21.8 s, 2147 MB |
+
+**Decisions:**
+- The first measurement put developed 16-bit raws above the estimate (Sony 1.84 GB on macOS, 77 B/px): Auto's 16-to-8-bit conversion made two whole-image `uint32` temporaries, candidate decodes made an extra copy, the old-tool check made a `float64` gray copy of the whole photo, and the decoded image stayed alive beside the framed one. With those removed the Sony peak is 1.07 GB on the same Mac, and every output is identical.
+- macOS keeps freed memory resident: each worker holds about 280 MB whatever the photo, then up to 35 B/px for a developed 16-bit raw and about 14 B/px for an 8-bit photo. Windows returns freed memory: 45 MB, then up to 22 B/px.
+- Scheduler estimate per OS: 120 MB + 25 B/px on Windows, 320 MB + 40 B/px elsewhere. CI fails when a sample exceeds it.
+- A 108 MP photo needs 1.5 GB on Windows, so it fits a 4 GB PC running it alone.

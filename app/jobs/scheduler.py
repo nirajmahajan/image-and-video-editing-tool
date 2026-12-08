@@ -23,7 +23,8 @@ from app.core.settings import Settings
 from app.jobs.pipeline import FileResult, process_photo
 from app.jobs.plan import Batch, CopyJob, PhotoJob
 
-BASE_BYTES, BYTES_PER_PIXEL = 320_000_000, 40  # bounds tools/measure.py: ~280 MB a worker, up to 35 B/px
+# Bounds tools/measure.py per OS: macOS's allocator keeps freed memory resident, Windows' heap returns it.
+BASE_BYTES, BYTES_PER_PIXEL = (120_000_000, 25) if sys.platform == "win32" else (320_000_000, 40)
 RAM_SHARE = 0.6
 CRASHED = "the worker process stopped unexpectedly, twice"
 Work = Callable[[PhotoJob, Settings, ExifTool], FileResult]
