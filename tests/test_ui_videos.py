@@ -106,6 +106,11 @@ def test_title_card_goes_after_the_selected_clip_and_is_edited_there(workspace, 
     workspace.card_editor.seconds.setValue(4.5)
     assert workspace.items[1] == TitleCard("Day 2", "", 4.5)
     assert workspace.list.itemWidget(workspace.list.item(1)).detail.full_text == "Title card · 4.5 s"
+    workspace.card_editor.subtitle.setText("Mahabaleshwar")  # as dictation and screen readers fill a field
+    assert workspace.items[1] == TitleCard("Day 2", "Mahabaleshwar", 4.5)
+    workspace.list.setCurrentRow(0)
+    workspace.list.setCurrentRow(1)  # showing the card again leaves it as it is
+    assert workspace.items[1] == TitleCard("Day 2", "Mahabaleshwar", 4.5)
 
 
 def test_moving_an_item_down_and_up(workspace, tmp_path):

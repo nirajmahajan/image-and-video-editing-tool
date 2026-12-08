@@ -7,6 +7,7 @@ import sys
 import threading
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.core.exiftool import ExifTool
@@ -26,6 +27,8 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_TITLE)
     app.setStyle("Fusion")
+    # The style sheet is light; a dark system setting would otherwise darken what it leaves to the palette.
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     app.setStyleSheet(QSS)
     app_dir = app_data_dir()
     et = ExifTool()

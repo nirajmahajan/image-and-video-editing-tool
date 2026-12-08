@@ -402,7 +402,7 @@ class CardEditor(QWidget):
         self.setLayout(column(label("Title", "muted"), self.title, label("Second line", "muted"), self.subtitle,
                               row(label("Shows for", "muted"), self.seconds, None, spacing=10), spacing=6))
         for w in (self.title, self.subtitle):
-            w.textEdited.connect(lambda _t: self._emit())
+            w.textChanged.connect(lambda _t: self._emit())
         self.seconds.valueChanged.connect(lambda _v: self._emit())
 
     def show_card(self, card: TitleCard) -> None:
