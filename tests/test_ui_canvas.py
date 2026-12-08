@@ -1,0 +1,201 @@
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QColor, QImage, QMouseEvent
+from PySide6.QtWidgets import QApplication
+
+from app.ui.canvas import PhotoCanvas, Section, paths_from_mime, photos_mime
+from app.ui.theme import ACCENT, FAIL, WARN_SOFT
+
+NONE = Qt.KeyboardModifier.NoModifier
+CTRL = Qt.KeyboardModifier.ControlModifier
+SHIFT = Qt.KeyboardModifier.ShiftModifier
+
+
+def photos(n: int, folder: str = "/p") -> tuple[Path, ...]:
+    return tuple(Path(folder) / f"IMG_{i:05}.jpg" for i in range(n))
+
+
+@pytest.fixture
+def make(qapp):
+    made = []
+
+    def build(sections, size=(900, 700)) -> PhotoCanvas:
+        c = PhotoCanvas()
+        c.resize(*size)
+        c.show()
+        c.set_sections(sections)
+        made.append(c)
+        return c
+
+    yield build
+    for c in made:
+        c.close()
+
+
+def at(c: PhotoCanvas, photo: Path) -> QPoint:
+    return c.cell_rect(photo).center() - QPoint(0, c.verticalScrollBar().value())
+
+
+def mouse(c: PhotoCanvas, kind: QEvent.Type, pos: QPoint, mods=NONE) -> None:
+    held = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseButtonRelease else Qt.MouseButton.LeftButton
+    event = QMouseEvent(kind, QPointF(pos), QPointF(c.viewport().mapToGlobal(pos)), Qt.MouseButton.LeftButton,
+                        held, mods)
+    QApplication.sendEvent(c.viewport(), event)
+
+
+def click(c: PhotoCanvas, pos: QPoint, mods=NONE) -> None:
+    mouse(c, QEvent.Type.MouseButtonPress, pos, mods)
+    mouse(c, QEvent.Type.MouseButtonRelease, pos, mods)
+
+
+def test_click_ctrl_shift_selection(make):
+    ps = photos(30)
+    c = make([Section("", "", ps)])
+    changes, currents = [], []
+    c.selection_changed.connect(changes.append)
+    c.current_changed.connect(currents.append)
+    click(c, at(c, ps[2]))
+    assert c.selected() == [ps[2]] and currents == [ps[2]]
+    click(c, at(c, ps[5]), CTRL)
+    assert c.selected() == [ps[2], ps[5]]
+    click(c, at(c, ps[2]), CTRL)
+    assert c.selected() == [ps[5]]
+    click(c, at(c, ps[8]), SHIFT)
+    assert c.selected() == list(ps[2:9])
+    click(c, at(c, ps[9]))
+    assert c.selected() == [ps[9]] and changes[-1] == [ps[9]] and c.current() == ps[9]
+
+
+def test_click_on_a_selected_photo_keeps_the_group_until_release(make):
+    ps = photos(10)
+    c = make([Section("", "", ps)])
+    c.select(ps[:4])
+    mouse(c, QEvent.Type.MouseButtonPress, at(c, ps[1]))
+    assert c.selected() == list(ps[:4])
+    mouse(c, QEvent.Type.MouseButtonRelease, at(c, ps[1]))
+    assert c.selected() == [ps[1]]
+
+
+def test_rubber_band_selects_crossed_cells(make):
+    ps = photos(30)
+    c = make([Section("", "", ps)])
+    c.select([ps[20]])
+    first = c.cell_rect(ps[0])
+    start = QPoint(first.right() + c.GAP // 2, first.center().y())  # the gap between two columns
+    cols = sum(1 for p in ps if c.cell_rect(p).y() == 0)
+    end = at(c, ps[cols + 2])
+    mouse(c, QEvent.Type.MouseButtonPress, start)
+    assert c.selected() == []
+    mouse(c, QEvent.Type.MouseMove, end)
+    mouse(c, QEvent.Type.MouseButtonRelease, end)
+    assert c.selected() == [ps[1], ps[2], ps[cols + 1], ps[cols + 2]]
+
+
+def test_select_group_link_and_select_all(make):
+    a, b = photos(5, "/a"), photos(7, "/b")
+    c = make([Section("Saturday", "9:14 – 9:52  ·  5 photos", a, place="Pune", selectable_header=True),
+              Section("", "18:30 – 19:05  ·  7 photos", b, place_missing=True, selectable_header=True)])
+    link = c.section_link_rect(1)
+    assert link is not None
+    click(c, link.center() - QPoint(0, c.verticalScrollBar().value()))
+    assert c.selected() == list(b)
+    c.setFocus()
+    from PySide6.QtTest import QTest
+
+    QTest.keyClick(c, Qt.Key.Key_A, CTRL)
+    assert c.selected() == [*a, *b]
+    QTest.keyClick(c, Qt.Key.Key_Escape)
+    assert c.selected() == []
+
+
+def test_only_visible_thumbnails_requested(make):
+    ps = photos(10_000)
+    asked: list[list[Path]] = []
+    c = PhotoCanvas()
+    c.thumbs_wanted.connect(asked.append)
+    c.resize(1440, 900)
+    c.show()
+    c.set_sections([Section("", "", ps)])
+    rows_per_screen = 900 // (c.cell_rect(ps[0]).height() + c.GAP) + 2
+    cols = sum(1 for p in ps[:50] if c.cell_rect(p).y() == 0)
+    per_screen = rows_per_screen * cols
+    assert 0 < sum(map(len, asked)) <= 3 * per_screen
+    assert asked[0][0] == ps[0]
+    asked.clear()
+    c.verticalScrollBar().setValue(c.cell_rect(ps[5000]).y())
+    assert asked and asked[0][0] == ps[5000 - 5000 % cols]
+    assert sum(map(len, asked)) <= 3 * per_screen
+    c.close()
+
+
+def test_thumbnail_cache_is_bounded_and_refetched(make):
+    ps = photos(PhotoCanvas.CACHED + 50)
+    c = make([Section("", "", ps)])
+    image = QImage(32, 24, QImage.Format.Format_RGB888)
+    image.fill(QColor("red"))
+    for p in ps:
+        c.set_thumbnail(p, image)
+    assert len(c._thumbs) == PhotoCanvas.CACHED and ps[0] not in c._thumbs
+    asked: list[list[Path]] = []
+    c.thumbs_wanted.connect(asked.append)
+    c.verticalScrollBar().setValue(1)
+    c.verticalScrollBar().setValue(0)
+    assert ps[0] in asked[-1]
+
+
+def test_resize_keeps_first_visible_photo(make):
+    ps = photos(2000)
+    c = make([Section("", "", ps)], size=(1100, 700))
+    c.verticalScrollBar().setValue(30_000)
+    first = c.first_visible()
+    assert first is not None and first != ps[0]
+    offset = c.verticalScrollBar().value() - c.cell_rect(first).y()
+    c.resize(760, 700)
+    QApplication.processEvents()
+    assert c.verticalScrollBar().value() - c.cell_rect(first).y() == offset  # still in the top row
+
+
+def test_drag_carries_paths(make, monkeypatch):
+    ps = photos(10)
+    c = make([Section("", "", ps)])
+    dragged = []
+    monkeypatch.setattr(c, "start_drag", dragged.append)
+    c.select([ps[4], ps[1], ps[6]])
+    start = at(c, ps[4])
+    mouse(c, QEvent.Type.MouseButtonPress, start)
+    mouse(c, QEvent.Type.MouseMove, start + QPoint(30, 30))
+    mouse(c, QEvent.Type.MouseButtonRelease, start + QPoint(30, 30))
+    assert dragged == [[ps[1], ps[4], ps[6]]]
+    assert c.selected() == [ps[1], ps[4], ps[6]]
+    odd = [Path("/photos/पुणे trip/IMG 1.jpg"), Path("/photos/aé/b.jpg")]
+    assert paths_from_mime(photos_mime(odd)) == odd
+
+
+def close_to(pixel: QColor, colour: str, tolerance: int = 40) -> bool:
+    want = QColor(colour)
+    return max(abs(pixel.red() - want.red()), abs(pixel.green() - want.green()),
+               abs(pixel.blue() - want.blue())) <= tolerance
+
+
+def test_states_and_badges_paint(make):
+    ps = photos(4)
+    c = make([Section("", "", ps)])
+    red = QImage(40, 30, QImage.Format.Format_RGB888)
+    red.fill(QColor("#C02020"))
+    c.set_thumbnail(ps[3], red)
+    c.select([ps[0]])
+    c.set_badges({ps[1]: ("no place",)})
+    c.set_states({ps[2]: "failed"})
+    shot = c.viewport().grab().toImage()
+    ratio = shot.devicePixelRatio()
+
+    def pixel(x: float, y: float) -> QColor:
+        return shot.pixelColor(round(x * ratio), round(y * ratio))
+
+    r0, r1, r2, r3 = (c.cell_rect(p) for p in ps)
+    assert close_to(pixel(r0.x() + 1.5, r0.y() + r0.width() / 2), ACCENT)
+    assert close_to(pixel(r1.x() + 9, r1.y() + r1.width() - 18), WARN_SOFT, 12)
+    assert close_to(pixel(r2.x() + r2.width() - 19, r2.y() + 12), FAIL)
+    assert close_to(pixel(r3.center().x(), r3.y() + r3.width() / 2), "#C02020", 12)
