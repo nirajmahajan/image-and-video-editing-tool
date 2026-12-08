@@ -19,6 +19,7 @@ ivet = "app.cli.main:main"
 [dependency-groups]
 dev = [
     "cmake==4.5.1",
+    "imagecodecs==2026.11.11",
     "ninja==1.13.2",
     "pytest==9.2.0",
     "pytest-xdist==3.8.0",

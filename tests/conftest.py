@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import urllib.request
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.core.exiftool import ExifTool
+
+TESTS = Path(__file__).resolve().parent
+CACHE = TESTS / ".cache"
+PINS = json.loads((TESTS / "fixtures" / "raws.json").read_text())
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@pytest.fixture(scope="session")
+def et() -> Iterator[ExifTool]:
+    with ExifTool() as session:
+        yield session
+
+
+@pytest.fixture(scope="session")
+def raw() -> Callable[[str], Path]:
+    """Downloaded sample by name from raws.json, checked by SHA-256 and cached."""
+
+    def get(name: str) -> Path:
+        pin = PINS[name]
+        dest = CACHE / "raw" / name
+        if dest.exists() and _sha256(dest) == pin["sha256"]:
+            return dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        part = dest.with_name(f"{name}.{os.getpid()}.part")
+        request = urllib.request.Request(pin["url"], headers={"User-Agent": "ivet-tests"})
+        with urllib.request.urlopen(request, timeout=600) as response, part.open("wb") as f:
+            shutil.copyfileobj(response, f)
+        if _sha256(part) != pin["sha256"]:
+            part.unlink()
+            raise RuntimeError(f"{name}: downloaded file does not match its SHA-256")
+        os.replace(part, dest)
+        return dest
+
+    return get
+
+
+@pytest.fixture(scope="session")
+def fixtures_dir(raw: Callable[[str], Path], et: ExifTool) -> Path:
+    """Generated fixtures, built once per version of the generator."""
+    from tests.fixtures.make_fixtures import make_fixtures
+
+    sources = [TESTS / "fixtures" / "make_fixtures.py", TESTS.parent / "app" / "core" / "icc.py"]
+    key = hashlib.sha256(b"".join(p.read_bytes() for p in sources)).hexdigest()[:16]
+    target = CACHE / "generated" / key
+    if (target / "MANIFEST.json").exists():
+        return target
+    work = target.with_name(f"{key}.{os.getpid()}.tmp")
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    make_fixtures(work, raw, et)
+    try:
+        os.replace(work, target)
+    except OSError:
+        shutil.rmtree(work, ignore_errors=True)
+    return target
+
+
+@pytest.fixture(scope="session")
+def manifest(fixtures_dir: Path) -> dict[str, dict[str, Any]]:
+    return json.loads((fixtures_dir / "MANIFEST.json").read_text(encoding="utf-8"))

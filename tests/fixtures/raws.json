@@ -1,0 +1,38 @@
+{
+  "nikon.nef": {
+    "url": "https://raw.pixls.us/getfile.php/1840/nice/Nikon%20-%20D850%20-%2014bit%2014bit%20compressed%20%28Lossless%29%20%283:2%29.NEF",
+    "sha256": "0c9438258ddae5260b9f5a1aace6658a723f1cb1acace3a6cb507116dc6da4f2"
+  },
+  "canon.cr3": {
+    "url": "https://raw.pixls.us/getfile.php/6402/nice/Canon%20-%20EOS%20R6%20Mark%20II%20-%203:2.cr3",
+    "sha256": "1a93f96556aabbc4a7260750ab0a191ec7926bb978fe8428bf3465121da730d6"
+  },
+  "sony.arw": {
+    "url": "https://raw.pixls.us/getfile.php/2414/nice/Sony%20-%20ILCE-7M3%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW",
+    "sha256": "250784580ea527442c09004417bb0eead484f2bf3ee8f9121a776ac65bb50d0f"
+  },
+  "fujifilm.raf": {
+    "url": "https://raw.pixls.us/getfile.php/3918/nice/Fujifilm%20-%20X-T4%20-%2014bit%2014bit%20compressed%20%283:2%29.RAF",
+    "sha256": "871836938ffa695f4c41765ddb107c2703ce755f7f3ced7e10f9e04746f1734e"
+  },
+  "panasonic.rw2": {
+    "url": "https://raw.pixls.us/getfile.php/2348/nice/Panasonic%20-%20DC-G9%20-%204:3.RW2",
+    "sha256": "16282357ce0143ff7d36737f82074662db7aa0790ecd309196f406baf0f586a7"
+  },
+  "iphone.dng": {
+    "url": "https://raw.pixls.us/getfile.php/4264/nice/Apple%20-%20iPhone%2012%20Pro%20-%208bit%20%284:3%29.DNG",
+    "sha256": "e91e77a4533ed7cce551d83330676ea5c47dd5e55fb38adda7819366afdbdfc2"
+  },
+  "pixel.dng": {
+    "url": "https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20%284:3%29.dng",
+    "sha256": "6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6"
+  },
+  "ultrahdr_motion.jpg": {
+    "url": "https://raw.githubusercontent.com/android/platform-samples/2a01001118c8ac66363bb4d38cf5b4155b2e3d24/samples/graphics/ultrahdr/src/main/assets/ultrahdr/ultrahdr_cityscape.jpg",
+    "sha256": "ec4647b82153b65a6cc3bce4900626e77464595f6af321d9e21146b31ad0acc1"
+  },
+  "apple_gainmap.jpg": {
+    "url": "https://raw.githubusercontent.com/google/libultrahdr/979c53728dd1bb8f6ca5d604aaa31d8880baaf12/tests/data/apple_gainmap_new.jpg",
+    "sha256": "492a94bd0636bcf15b3f560c68142a7783936c1597e78b0d0461d8be7fddc078"
+  }
+}
