@@ -81,8 +81,12 @@ def _copy(job: CopyJob) -> FileResult:
 
 def run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress], None], cancel: threading.Event,
               available_ram: Callable[[], int] = _available_ram, cores: int | None = None,
-              work: Work = process_photo) -> list[FileResult]:
-    """Copies, then photos; on cancel, running photos finish and nothing new starts. Results in finishing order."""
+              work: Work = process_photo,
+              on_result: Callable[[FileResult], None] = lambda r: None) -> list[FileResult]:
+    """Copies, then photos; on cancel, running photos finish and nothing new starts. Results in finishing order.
+
+    `on_result` gets each file's result as it finishes, before the progress report that counts it.
+    """
     results: list[FileResult] = []
     total = len(batch.copies) + len(batch.photos)
     pending = deque(batch.photos)
@@ -101,6 +105,7 @@ def run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress]
         if cancel.is_set():
             return results
         results.append(_copy(copy))
+        on_result(results[-1])
         report()
 
     workers = max(1, (cores or os.cpu_count() or 2) - 1)
@@ -125,6 +130,7 @@ def run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress]
                 error = future.exception()
                 if error is None:
                     results.append(future.result())
+                    on_result(results[-1])
                     finished_pixels += job.probe.pixels
                 elif isinstance(error, BrokenProcessPool) and job.src not in alone:
                     alone.add(job.src)
@@ -132,6 +138,7 @@ def run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress]
                 else:
                     reason = CRASHED if isinstance(error, BrokenProcessPool) else f"{type(error).__name__}: {error}"
                     results.append(_failed(job, reason))
+                    on_result(results[-1])
             if broken:
                 pool.shutdown(wait=True, cancel_futures=True)
                 pool = _pool(workers)

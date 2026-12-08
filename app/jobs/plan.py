@@ -41,10 +41,43 @@ ALREADY_COPIED = "already copied"
 _BYTES_PER_PIXEL = {Mode.AUTO: 0.6, Mode.MANUAL: 1.0, Mode.UNCHANGED: 2.0}
 _LOSSLESS_BYTES_PER_PIXEL = 3.0
 MB = 1 << 20  # as Windows Explorer counts them
+PROBE_CHUNK = 200
 
 
 class PlanError(Exception):
     """A batch that cannot start, with the reason to show the user."""
+
+
+@dataclass(frozen=True)
+class Scan:
+    """The inputs walked and probed once; planning again after an edit reuses it."""
+
+    inputs: tuple[Path, ...]
+    base: Path | None  # the inputs' common folder; None when they are on different drives
+    roots: tuple[Path, ...]
+    out_root: Path
+    found: Mapping[Path, Path]  # every file → the input it was found under
+    probes: Mapping[Path, Probe]
+
+    def out_dir(self, path: Path) -> Path:
+        if self.base:
+            return self.out_root / path.relative_to(self.base).parent
+        root = self.found[path]  # inputs on different drives: each mirrored under its own folder's name
+        return self.out_root / (root.name or root.anchor.strip(":\\/")) / path.relative_to(root).parent
+
+
+@dataclass(frozen=True)
+class Shot:
+    """One photo as it will be stamped: its files, merged tags, and the date, place and lines they give."""
+
+    src: Path
+    metadata_from: tuple[Path, ...]
+    sidecar: Path | None
+    probe: Probe  # the shot's merged tags (raw, then processed, then sidecar)
+    digest: str | None  # content hash of the processed file, which keys photo overrides
+    date: CaptureDate | None
+    place: Place | None
+    stamp_lines: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -114,6 +147,13 @@ def _disk_free(path: Path) -> int:
 
 def plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
                disk_free: Callable[[Path], int] = _disk_free) -> Batch:
+    return plan_scan(scan_inputs(inputs, settings.out_root, et), settings, overrides, et, app_dir,
+                     disk_free=disk_free)
+
+
+def scan_inputs(inputs: list[Path], out_root: Path | None, et: ExifTool,
+                on_progress: Callable[[int, int], None] = lambda done, total: None) -> Scan:
+    """Walks and probes the inputs, reporting progress after every chunk of files."""
     items = [p.resolve() for p in inputs]
     if missing := [p for p in items if not p.exists()]:
         raise PlanError(f"Not found: {missing[0]}")
@@ -122,23 +162,24 @@ def plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et:
         base: Path | None = Path(os.path.commonpath(roots))
     except ValueError:  # different drives
         base = None
-    out_root = _out_root(settings, base or roots[0], roots)
+    out = _out_root(out_root, base or roots[0], roots)
+    found = _walk(items, out)
+    paths = list(found)
+    probes: dict[Path, Probe] = {}
+    for start in range(0, len(paths), PROBE_CHUNK):
+        chunk = paths[start : start + PROBE_CHUNK]
+        probes.update(zip(chunk, probe_many(et, chunk), strict=True))
+        on_progress(len(probes), len(paths))
+    return Scan(tuple(items), base, tuple(roots), out, found, probes)
 
-    found = _walk(items, out_root)
-    probes = dict(zip(found, probe_many(et, list(found)), strict=True))
-    shots, others = _shots(probes, settings.use_raw)
-    sidecars = _sidecars(probes)
-    attached = {src: _sidecar_for(metadata_from, sidecars) for src, metadata_from in shots}
 
-    def out_dir(path: Path) -> Path:
-        if base:
-            return out_root / path.relative_to(base).parent
-        root = found[path]  # inputs on different drives: each mirrored under its own folder's name
-        return out_root / (root.name or root.anchor.strip(":\\/")) / path.relative_to(root).parent
-
-    photos = _photo_jobs(shots, attached, probes, settings, overrides, et, app_dir, out_dir)
-    copies = [CopyJob(src, out_dir(src) / src.name, reason) for src, reason in others
-              if src not in attached.values()]
+def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
+              digests: Mapping[Path, str] | None = None, disk_free: Callable[[Path], int] = _disk_free) -> Batch:
+    if _out_root(settings.out_root, scan.base or scan.roots[0], list(scan.roots)) != scan.out_root:
+        raise PlanError("Scan again: the output folder changed")
+    shots, others = resolve_shots(scan, settings, overrides, et, app_dir, digests)
+    photos = [_photo_job(shot, scan, settings, et) for shot in shots]
+    copies = [CopyJob(src, scan.out_dir(src) / src.name, reason) for src, reason in others]
 
     names = _Names()
     planned_photos: list[PhotoJob] = []
@@ -163,13 +204,13 @@ def plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et:
             continue
         planned_photos.append(dataclasses.replace(job, dst=dst))
         needed += _estimated_bytes(job, settings)
-    return Batch(tuple(planned_photos), tuple(planned_copies), tuple(skipped), out_root, needed,
-                 disk_free(out_root))
+    return Batch(tuple(planned_photos), tuple(planned_copies), tuple(skipped), scan.out_root, needed,
+                 disk_free(scan.out_root))
 
 
-def _out_root(settings: Settings, base: Path, roots: list[Path]) -> Path:
-    if settings.out_root:
-        out = settings.out_root.resolve()
+def _out_root(chosen: Path | None, base: Path, roots: list[Path]) -> Path:
+    if chosen:
+        out = chosen.resolve()
     elif base.parent == base:
         raise PlanError("Choose an output folder: the input is a whole drive")
     else:
@@ -243,19 +284,29 @@ def _sidecar_for(metadata_from: tuple[Path, ...], sidecars: Mapping[tuple[Path, 
     return next((sidecars[k] for k in keys if k in sidecars), None)
 
 
-def _photo_jobs(shots: list[tuple[Path, tuple[Path, ...]]], attached: Mapping[Path, Path | None],
-                probes: Mapping[Path, Probe], settings: Settings, overrides: Overrides, et: ExifTool,
-                app_dir: Path, out_dir: Callable[[Path], Path]) -> list[PhotoJob]:
+def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
+                  digests: Mapping[Path, str] | None = None) -> tuple[list[Shot], list[tuple[Path, str]]]:
+    """The photos with their date, place and stamp lines, and the other files with the reason they are copied.
+
+    Photo overrides are keyed by the content hash of a shot's processed file, which stays the same whichever half
+    gives the pixels. A hash not given in `digests` is computed only when some photo override exists.
+    """
+    probes = scan.probes
+    pairs, others = _shots(probes, settings.use_raw)
+    sidecars = _sidecars(probes)
+    attached = {src: _sidecar_for(metadata_from, sidecars) for src, metadata_from in pairs}
+    others = [(src, reason) for src, reason in others if src not in attached.values()]
     keyed = any(fo.photo for fo in overrides.values())
+    known = digests or {}
     rows = []
-    for src, metadata_from in shots:
+    for src, metadata_from in pairs:
         tags: dict[str, object] = {}
         sidecar = attached[src]
         for path in (*metadata_from, *([sidecar] if sidecar else [])):
             tags.update(probes[path].tags)
         merged = Probe.from_tags(src, tags)
-        # A shot's overrides are keyed by its processed file, which stays the same whichever half gives the pixels.
-        digest = content_hash(metadata_from[-1]) if keyed else None
+        key = metadata_from[-1]
+        digest = known.get(key) or (content_hash(key) if keyed else None)
         typed = resolve_override(overrides["date"], src, digest)
         date = typed_date(typed[0]) if typed else capture_date(merged)
         rows.append((src, metadata_from, sidecar, merged, digest, date))
@@ -265,19 +316,24 @@ def _photo_jobs(shots: list[tuple[Path, tuple[Path, ...]]], attached: Mapping[Pa
     places = resolve_places([(src, digest, merged, date) for src, _m, _s, merged, digest, date in rows],
                             overrides, geo, online, settings.home_country)
 
-    jobs = []
+    shots = []
     for src, metadata_from, sidecar, merged, digest, date in rows:
         owner, caption = (resolve_override(overrides[name], src, digest) for name in ("owner", "caption"))
         fields = stamp_fields(merged, date, places[src], owner[0] if owner else None, caption[0] if caption else None,
                               settings.date_format)
-        lines = render_lines(settings.template, fields)
-        found = origin(et, probes[src], settings_hash(settings, lines))
-        suffix = (src.suffix if keeps_bytes(settings, probes[src], found, pixel_steps(settings, found, lines))
-                  else ".png" if settings.mode is Mode.UNCHANGED and settings.lossless_png else ".jpg")
-        jobs.append(PhotoJob(src=src, dst=out_dir(src) / (src.stem + suffix), probe=probes[src],
-                             metadata_from=metadata_from,
-                             sidecar=sidecar, date=date, place=places[src], stamp_lines=lines, origin=found))
-    return jobs
+        shots.append(Shot(src, metadata_from, sidecar, merged, digest, date, places[src],
+                          render_lines(settings.template, fields)))
+    return shots, others
+
+
+def _photo_job(shot: Shot, scan: Scan, settings: Settings, et: ExifTool) -> PhotoJob:
+    own = scan.probes[shot.src]
+    found = origin(et, own, settings_hash(settings, shot.stamp_lines))
+    suffix = (shot.src.suffix if keeps_bytes(settings, own, found, pixel_steps(settings, found, shot.stamp_lines))
+              else ".png" if settings.mode is Mode.UNCHANGED and settings.lossless_png else ".jpg")
+    return PhotoJob(src=shot.src, dst=scan.out_dir(shot.src) / (shot.src.stem + suffix), probe=own,
+                    metadata_from=shot.metadata_from, sidecar=shot.sidecar, date=shot.date, place=shot.place,
+                    stamp_lines=shot.stamp_lines, origin=found)
 
 
 def _finished_check(job: PhotoJob, settings: Settings, et: ExifTool) -> Callable[[Path], bool]:

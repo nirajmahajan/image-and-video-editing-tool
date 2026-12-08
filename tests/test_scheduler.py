@@ -156,3 +156,20 @@ def test_resume_skips_finished(et, tmp_path, fixtures_dir):
     again = real_batch(et, tmp_path, root)
     assert [j.src.name for j in again.photos] == ["b.jpg"]
     assert [s.name for s, _ in again.skipped] == ["a.jpg"]
+
+
+def test_on_result_per_file(tmp_path):
+    (tmp_path / "clip.mov").write_bytes(b"video")
+    copy = CopyJob(tmp_path / "clip.mov", tmp_path / "out" / "clip.mov", "video")
+    jobs = [photo(tmp_path, f"{i}.jpg", 2) for i in range(3)]
+    events: list[tuple[str, object]] = []
+    run_batch(batch_of(jobs, [copy]), Settings(), lambda p: events.append(("progress", p.done)), threading.Event(),
+              available_ram=lambda: 8 * GB, cores=2, work=sleepy,
+              on_result=lambda r: events.append(("result", r.src.name)))
+    results = [name for kind, name in events if kind == "result"]
+    assert sorted(results) == ["0.jpg", "1.jpg", "2.jpg", "clip.mov"]
+    for i, (kind, _name) in enumerate(events):
+        if kind == "result":  # the next progress report counts it
+            done_before = sum(k == "result" for k, _ in events[:i + 1])
+            after = next(n for k, n in events[i + 1:] if k == "progress")
+            assert after >= done_before
