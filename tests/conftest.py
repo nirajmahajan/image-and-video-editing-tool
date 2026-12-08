@@ -49,7 +49,13 @@ def raw() -> Callable[[str], Path]:
         if _sha256(part) != pin["sha256"]:
             part.unlink()
             raise RuntimeError(f"{name}: downloaded file does not match its SHA-256")
-        os.replace(part, dest)
+        try:
+            os.replace(part, dest)
+        except PermissionError:
+            # Windows: another worker already placed it and has it open.
+            part.unlink()
+            if _sha256(dest) != pin["sha256"]:
+                raise
         return dest
 
     return get
