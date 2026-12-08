@@ -1,4 +1,4 @@
-"""Work that must stay off the UI thread: the session's scans and changes, thumbnails and previews."""
+"""Work that must stay off the UI thread: the session's scans and changes, thumbnails, previews and the batch."""
 
 from __future__ import annotations
 
@@ -14,10 +14,15 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QImage
 
 from app.core.decode import DecodeError
+from app.core.settings import Settings
 from app.core.thumbs import ThumbCache, thumbnail
-from app.jobs.plan import PlanError
+from app.jobs.pipeline import FileResult
+from app.jobs.plan import Batch, PlanError
+from app.jobs.report import write_report
+from app.jobs.scheduler import run_batch
 from app.ui.theme import to_qimage
 from app.workspace.preview import Previewer
+from app.workspace.run import RunSummary
 from app.workspace.session import Session
 
 log = logging.getLogger(__name__)
@@ -222,3 +227,56 @@ class PreviewWorker(QObject):
             except Exception:
                 log.exception("Preview failed")
                 self.failed.emit(number, "This photo could not be shown.")
+
+
+class BatchWorker(QObject):
+    """Runs one batch at a time on its own thread. `stop` lets the photos in progress finish and starts no more."""
+
+    progress = Signal(object)  # Progress
+    result = Signal(object)  # FileResult, before the progress that counts it
+    finished = Signal(object)  # RunSummary
+
+    def __init__(self, cores: int | None = None) -> None:
+        super().__init__()
+        self._cores = cores
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.running = False  # false again before `finished` is sent
+
+    def start(self, batch: Batch, settings: Settings) -> None:
+        if self.running:
+            raise RuntimeError("a batch is already running")
+        self.running = True
+        self._cancel.clear()
+        self._thread = threading.Thread(target=self._run, args=(batch, settings), name="batch", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._cancel.set()
+
+    def wait(self) -> None:
+        if self._thread is not None:
+            self._thread.join()
+
+    def _run(self, batch: Batch, settings: Settings) -> None:
+        started = time.monotonic()
+        results: list[FileResult] = []
+        error = None
+
+        def finished_one(r: FileResult) -> None:
+            results.append(r)
+            self.result.emit(r)
+
+        try:
+            run_batch(batch, settings, self.progress.emit, self._cancel, cores=self._cores, on_result=finished_one)
+        except Exception as e:
+            log.exception("Batch failed")
+            error = f"Something went wrong: {e}"
+        report = None
+        try:
+            report = write_report(results, batch.skipped, batch.out_root)
+        except OSError:
+            log.exception("Report failed")
+        self.running = False
+        self.finished.emit(RunSummary(tuple(results), len(batch.photos) + len(batch.copies), batch.out_root, report,
+                                      time.monotonic() - started, self._cancel.is_set(), error))

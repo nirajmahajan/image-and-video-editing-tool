@@ -5,19 +5,21 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Literal
 
-from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QKeyEvent, QTextCharFormat
+from PySide6.QtCore import QDateTime, QEvent, QObject, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
-    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate
 from app.ui.kit import Segmented, boxed, button, clear, column, icon_label, label, link, row, section
-from app.ui.sources import count_text
-from app.ui.theme import ACCENT, MUTED, TEXT, icon
+from app.ui.sources import count_text, duration_text, size_text
+from app.ui.theme import ACCENT, MUTED, OK, OK_SOFT, TEXT, WARN, WARN_SOFT, icon
 from app.workspace.groups import PlaceGroup, PlaceGroups
 from app.workspace.lines import FIELD_NAMES, SEPARATORS, Line, Part, template_lines, template_of
+from app.workspace.run import RunSummary
 
 PlaceChoice = tuple[Literal["set", "clear"], str]
 DATE_SHOWN = "d MMM yyyy, H:mm"
@@ -37,7 +39,9 @@ def _plain_calendar(cal: QCalendarWidget) -> None:
 class Sheet(QDialog):
     """A dialog drawn as a panel over the dimmed window, with its title inside and buttons at the bottom right."""
 
-    def __init__(self, parent: QWidget | None, title: str, width: int) -> None:
+    def __init__(self, parent: QWidget | None, title: str, width: int, note: str = "",
+                 mark: QWidget | None = None) -> None:
+        """`note` goes under the title, `mark` to its left."""
         super().__init__(parent)
         self.setModal(True)
         self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
@@ -53,8 +57,9 @@ class Sheet(QDialog):
         self.body = QVBoxLayout()
         self.body.setSpacing(6)
         self.buttons = row(None, spacing=10)
-        self.panel.setLayout(column(label(title, "h1"), self.body, 10, self.buttons, spacing=14,
-                                    margins=(24, 22, 24, 20)))
+        heading = column(label(title, "h1"), *([label(note, "muted", wrap=True)] if note else []), spacing=4)
+        head = row(*([mark] if mark else []), heading, spacing=16)
+        self.panel.setLayout(column(head, self.body, 10, self.buttons, spacing=14, margins=(24, 22, 24, 20)))
         outer = QVBoxLayout()
         outer.setContentsMargins(28, 20, 28, 36)
         outer.addWidget(self.panel)
@@ -72,6 +77,9 @@ class Sheet(QDialog):
         return ok
 
     def showEvent(self, e: QEvent) -> None:  # noqa: N802
+        m = self.panel.layout().contentsMargins()
+        if (needed := self.buttons.sizeHint().width() + m.left() + m.right()) > self.panel.minimumWidth():
+            self.panel.setFixedWidth(needed)  # wider rather than cutting a button's text
         window = self.parentWidget().window() if self.parentWidget() else None
         if window is not None:
             self._dim = QWidget(window)
@@ -419,3 +427,119 @@ class EditLinesDialog(Sheet):
         menu.addAction("Your own text", lambda: self.add_part(i, Part("text", "")))
         add.setMenu(menu)
         return add
+
+
+def _mark(glyph: str, fg: str, bg: str) -> QLabel:
+    """A soft disc with an icon on it, beside a dialog's title."""
+    side, ratio = 48, 2
+    pm = QPixmap(side * ratio, side * ratio)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(bg))
+    p.drawEllipse(QRectF(0, 0, side * ratio, side * ratio))
+    p.drawPixmap(12 * ratio, 12 * ratio, icon(glyph, fg, 24 * ratio))
+    p.end()
+    pm.setDevicePixelRatio(ratio)
+    mark = QLabel()
+    mark.setPixmap(pm)
+    mark.setFixedSize(side, side)
+    return mark
+
+
+class ConfirmDialog(Sheet):
+    """A question with Cancel and one action."""
+
+    def __init__(self, parent: QWidget | None, title: str, text: str, ok_text: str) -> None:
+        super().__init__(parent, title, 440)
+        self.body.addWidget(label(text, "", wrap=True))
+        self.add_buttons(ok_text)
+
+    def choice(self) -> bool:
+        return self.exec() == QDialog.DialogCode.Accepted
+
+
+DoneAction = Literal["report", "show", "folder"]
+SHOWN_PROBLEMS = 3  # files named in the summary; the report lists them all
+
+
+class DoneDialog(Sheet):
+    """What a batch made, the space it took, and the photos that need a look."""
+
+    def __init__(self, parent: QWidget | None, summary: RunSummary, look: int) -> None:
+        """`look` counts the photos the "Show the N photos" button shows."""
+        ended = summary.stopped or summary.error is not None
+        mark = _mark("stop", WARN, WARN_SOFT) if ended else _mark("check", OK, OK_SOFT)
+        super().__init__(parent, "Stopped" if ended else "All done", 500, f"Saved to {summary.out_root}", mark)
+        self.action: DoneAction | None = None
+        self.buttons_by_action: dict[DoneAction, QPushButton] = {}
+        facts = QGridLayout()
+        facts.setHorizontalSpacing(24)
+        facts.setVerticalSpacing(8)
+        facts.setColumnStretch(1, 1)
+        for i, (name, value) in enumerate(self._facts(summary)):
+            facts.addWidget(label(name, "muted"), i, 0)
+            facts.addWidget(label(value), i, 1)
+        self.body.addLayout(facts)
+        if summary.stopped and summary.error is None:
+            done = len(summary.results)
+            self.body.addWidget(label(f"Stopped after {done:,} of {count_text(summary.total, 'file')}. Start again "
+                                      "to do the rest: the ones already done are skipped.", "small", wrap=True))
+        self.problems = self._problems(summary)
+        if self.problems:
+            box = column(spacing=4, margins=(14, 10, 14, 10))
+            for i, text in enumerate(self.problems):
+                line = label(text, "warn" if i == 0 else "small", wrap=True)
+                box.addLayout(row(icon_label("alert", WARN, 16), line, spacing=8) if i == 0 else row(24, line))
+            self.body.addSpacing(6)
+            self.body.addWidget(boxed(box, "warnbox"))
+        for action, text, glyph, kind, shown in (
+                ("report", "Open report", "report", None, summary.report is not None),
+                ("show", f"Show the {count_text(look)}", None, None, look > 0),
+                ("folder", "Open folder", "open", "primary", True)):
+            if shown:
+                b = button(text, glyph, kind, "white" if kind else TEXT)
+                b.clicked.connect(lambda _c=False, a=action: self._chose(a))
+                self.buttons.addWidget(b)
+                self.buttons_by_action[action] = b
+
+    def _facts(self, summary: RunSummary) -> list[tuple[str, str]]:
+        facts = [("Processed", count_text(len(summary.processed)))]
+        if unchanged := summary.unchanged:
+            facts.append(("Copied unchanged", count_text(len(unchanged), "file")))
+        before, after = summary.space
+        if before:
+            change = round((1 - after / before) * 100)
+            how = f"{change}% smaller" if change > 0 else f"{-change}% larger" if change < 0 else "the same"
+            facts.append(("Space", f"{size_text(before)}  →  {size_text(after)}, {how}"))
+        facts.append(("Time", duration_text(summary.seconds)))
+        return facts
+
+    @staticmethod
+    def _problems(summary: RunSummary) -> list[str]:
+        """The warning box's lines: a headline, then a few of the files it is about."""
+        if summary.error:
+            return [summary.error]
+        failed, noted = summary.failed, summary.noted
+        if not failed and not noted and summary.report is not None:
+            return []
+        heads = [] if summary.report is not None else ["The report could not be saved"]
+        if failed:
+            heads.append(f"{count_text(len(failed), 'file')} could not be processed")
+        if noted:
+            heads.append(f"{count_text(len(noted))} {'has' if len(noted) == 1 else 'have'} notes in the report")
+        lines = ["; ".join(heads) + "."]
+        for r in (*failed, *noted)[:SHOWN_PROBLEMS]:
+            lines.append(f"{r.src.name}: {r.warnings[0] if r.warnings else 'failed'}")
+        if (more := len(failed) + len(noted) - SHOWN_PROBLEMS) > 0:
+            lines.append(f"…and {more:,} more in the report.")
+        return lines
+
+    def _chose(self, action: DoneAction) -> None:
+        self.action = action
+        self.accept()
+
+    def choice(self) -> DoneAction | None:
+        self.exec()
+        return self.action

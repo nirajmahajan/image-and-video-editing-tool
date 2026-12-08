@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from app.core.dates import CaptureDate
 from app.core.places import PlaceSource, StampField
-from app.ui.canvas import PhotoCanvas, Section
+from app.ui.canvas import PhotoCanvas, Section, State
 from app.ui.dialogs import PlaceChoice, SetDateDialog, SetPlaceDialog, TextDialog
 from app.ui.kit import Segmented, boxed, button, column, label, link, row
 from app.ui.places import NO_PLACE, PlacesView
@@ -28,12 +28,15 @@ GRID, FOLDERS, TIMELINE, PLACES = range(4)
 ALL_DEVICES = "All cameras"
 
 
-def badges(photos: Sequence[PhotoInfo]) -> dict[Path, tuple[str, ...]]:
+def badges(photos: Sequence[PhotoInfo], raw_previews: frozenset[Path] = frozenset()) -> dict[Path, tuple[str, ...]]:
+    """What each photo lacks or was guessed, and whether its last run used a raw file's small preview."""
     out = {}
     for p in photos:
         marks = ("no place",) if p.place is None else ("borrowed",) if p.place.source is PlaceSource.BORROWED else ()
         if p.date is None:
             marks += ("no date",)
+        if p.src in raw_previews:
+            marks += ("raw preview",)
         if marks:
             out[p.src] = marks
     return out
@@ -138,10 +141,15 @@ class PhotosPanel(QFrame):
         self.worker = worker
         self.snap: Snapshot | None = None
         self.running = False
+        self.run_states: dict[Path, State] = {}
+        self.raw_previews: frozenset[Path] = frozenset()
+        self.only: frozenset[Path] | None = None  # the grid shows just these photos, as the Done summary asked
         self.views = Segmented([("Grid", "grid"), ("Folders", "tree"), ("Timeline", "timeline"), ("Places", "pin")])
         self.device = QComboBox()
         self.device.setMinimumWidth(170)
         self.count_label = label("", "muted")
+        self.show_all = link("Show all")
+        self.show_all.clicked.connect(lambda: self.show_only(None))
         self.grid, self.timeline = PhotoCanvas(), PhotoCanvas()
         self.tree = FolderTree()
         self.places = PlacesView()
@@ -159,7 +167,7 @@ class PhotosPanel(QFrame):
         for page in (self.grid, folders, self.timeline, self.places):
             self.stack.addWidget(page)
         self.selbar = self._selection_bar()
-        lay = column(row(self.views, 12, self.device, None, self.count_label, spacing=8), self.selbar,
+        lay = column(row(self.views, 12, self.device, None, self.count_label, self.show_all, spacing=8), self.selbar,
                      self.stack, spacing=12, margins=(18, 14, 18, 14))
         lay.setStretch(2, 1)
         self.setLayout(lay)
@@ -214,6 +222,17 @@ class PhotosPanel(QFrame):
         self.running = running
         self._show_selection()
 
+    def show_run(self, states: dict[Path, State], raw_previews: frozenset[Path] = frozenset()) -> None:
+        """Marks each photo running, done or failed, and badges those made from a raw file's small preview."""
+        self.run_states, self.raw_previews = states, raw_previews
+        self._refresh()
+
+    def show_only(self, photos: Sequence[Path] | None) -> None:
+        """Shows just these photos in the grid, until Show all; None shows every photo again."""
+        self.only = frozenset(photos) if photos is not None else None
+        self.show_view(GRID)
+        self._refresh()
+
     def show_view(self, index: int) -> None:
         if self.views.index() != index:
             self.views.set_index(index)
@@ -232,23 +251,29 @@ class PhotosPanel(QFrame):
     def _refresh(self) -> None:
         snap, view = self.snap, self.stack.currentIndex()
         photos = snap.photos if snap else ()
+        marks = badges(photos, self.raw_previews)
+        for canvas in (self.grid, self.timeline, self.places.canvas):
+            canvas.set_states(self.run_states)
         self.device.setVisible(view == GRID and self.device.count() > 2)
+        self.show_all.setVisible(view == GRID and self.only is not None)
         if view == GRID:
             chosen = self.device.currentText()
-            shown = [p.src for p in photos if chosen in (ALL_DEVICES, p.device)]
+            shown = [p.src for p in photos if chosen in (ALL_DEVICES, p.device)
+                     and (self.only is None or p.src in self.only)]
             self.grid.set_sections([Section("", "", tuple(shown))])
-            self.grid.set_badges(badges(photos))
-            self.count_label.setText(count_text(len(shown)))
+            self.grid.set_badges(marks)
+            self.count_label.setText(count_text(len(shown)) if self.only is None
+                                     else f"{len(shown):,} of {count_text(len(photos))}")
         elif view == FOLDERS:
             self.tree.show_rows(snap.folders if snap else ())
             folders = len(snap.sources) if snap else 0
             self.count_label.setText(f"{count_text(folders, 'folder')}, {count_text(len(photos))}")
         elif view == TIMELINE:
             self.timeline.set_sections(timeline_sections(snap) if snap else [])
-            self.timeline.set_badges(badges(photos))
+            self.timeline.set_badges(marks)
             self.count_label.setText(f"{count_text(len(photos))}, oldest first")
         elif view == PLACES and snap is not None:
-            self.places.show_groups(snap.places, badges(photos))
+            self.places.show_groups(snap.places, marks)
             named = {g.text for g in (*snap.places.found, *snap.places.yours) if g.photos}
             self.count_label.setText(f"{count_text(len(photos))} in {count_text(len(named), 'place')}")
         self._show_selection()

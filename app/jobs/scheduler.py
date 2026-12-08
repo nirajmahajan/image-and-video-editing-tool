@@ -19,8 +19,9 @@ from pathlib import Path
 import psutil
 
 from app.core.exiftool import ExifTool
+from app.core.files import file_size
 from app.core.settings import Settings
-from app.jobs.pipeline import FileResult, process_photo
+from app.jobs.pipeline import SOURCE_GONE, FileResult, process_photo
 from app.jobs.plan import Batch, CopyJob, PhotoJob
 
 # Bounds tools/measure.py per OS: macOS's allocator keeps freed memory resident, Windows' heap returns it.
@@ -71,7 +72,9 @@ def _run(work: Work, job: PhotoJob, settings: Settings) -> FileResult:
 
 
 def _copy(job: CopyJob) -> FileResult:
-    size = job.src.stat().st_size
+    size = file_size(job.src)
+    if size is None:
+        return FileResult(job.src, None, "failed", "copied", None, None, None, None, None, (job.reason, SOURCE_GONE))
     try:
         job.copy()
     except OSError as e:
@@ -149,7 +152,7 @@ def run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress]
 
 
 def _failed(job: PhotoJob, reason: str) -> FileResult:
-    return FileResult(job.src, None, "failed", "", None, job.src.stat().st_size, None,
+    return FileResult(job.src, None, "failed", "", None, file_size(job.src), None,
                       job.date.source if job.date else None, job.place.source.value if job.place else None, (reason,))
 
 

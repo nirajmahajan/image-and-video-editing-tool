@@ -12,7 +12,7 @@ from app.core.dates import exif_date_tags
 from app.core.decode import DecodeError, decode
 from app.core.encode import encode, thumbnail_jpeg
 from app.core.exiftool import ExifTool, ExifToolError
-from app.core.files import copy_file, file_times, part_path, publish, set_file_times
+from app.core.files import copy_file, file_size, file_times, part_path, publish, set_file_times
 from app.core.fingerprint import Fingerprint, Origin, image_hash, old_tool_frame
 from app.core.layout import compose, resize
 from app.core.metadata import update_kept, write_metadata
@@ -31,6 +31,7 @@ STAMPED_BEFORE = {
 }
 GAIN_MAP_DROPPED = "HDR gain map dropped: the pixels changed"
 BELOW_PASS_MARK = "below the pass mark even at the finest quality step"
+SOURCE_GONE = "the file is no longer there"
 
 
 @dataclass(frozen=True)
@@ -42,7 +43,7 @@ class FileResult:
     status: Status
     mode: str
     distance: float | None
-    bytes_in: int
+    bytes_in: int | None
     bytes_out: int | None
     date_source: str | None
     place_source: str | None
@@ -55,10 +56,13 @@ def process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> FileResult
 
     def result(status: Status, mode: str, distance: float | None = None, dst: Path | None = None) -> FileResult:
         out = dst if status == "failed" else job.dst
-        return FileResult(job.src, out, status, mode, distance, job.src.stat().st_size,
+        return FileResult(job.src, out, status, mode, distance, file_size(job.src),
                            out.stat().st_size if out else None, job.date.source if job.date else None,
                            job.place.source.value if job.place else None, tuple(dict.fromkeys(warnings)))
 
+    if not job.src.is_file():
+        warnings.append(SOURCE_GONE)
+        return result("failed", "")
     part = part_path(job.dst)
     try:
         if job.origin is Origin.OURS_SAME:

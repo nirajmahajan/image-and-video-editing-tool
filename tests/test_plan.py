@@ -19,6 +19,8 @@ from app.jobs.plan import (
     VIDEO,
     PlanError,
     plan_batch,
+    plan_scan,
+    scan_inputs,
 )
 
 PLENTY = 10**15
@@ -53,6 +55,19 @@ def test_default_out_root(et, tmp_path, fixtures_dir):
 
     files_only = plan(et, tmp_path, [root / "trip" / "day 1" / "b.png"])
     assert files_only.photos[0].dst == root / "trip" / "day 1 (processed)" / "b.jpg"
+
+
+def test_files_removed_after_scan_keep_their_kind(et, tmp_path, fixtures_dir):
+    root = tree(tmp_path, fixtures_dir, {"a.jpg": "formats/small.jpg", "b.jpg": "formats/gray.jpg",
+                                         "ours.jpg": "formats/small.jpg", "clip.mov": "pair/IMG_1.MOV"})
+    fp = Fingerprint("0.1.0", "x", ("frame",), "x")
+    et.run("-overwrite_original", *(f"-{k}={v}" for k, v in fp.tag_values().items()), str(root / "ours.jpg"))
+    scan = scan_inputs([root], None, et)
+    for name in ("b.jpg", "ours.jpg", "clip.mov"):
+        (root / name).unlink()
+    batch = plan_scan(scan, Settings(), empty_overrides(), et, tmp_path / "app", disk_free=lambda _p: PLENTY)
+    assert sorted(by_name(batch.photos)) == ["a.jpg", "b.jpg", "ours.jpg"]
+    assert [(c.src.name, c.reason) for c in batch.copies] == [("clip.mov", VIDEO)]
 
 
 def test_raw_processed_pair_one_output(et, tmp_path, fixtures_dir):

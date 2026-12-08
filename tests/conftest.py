@@ -132,16 +132,19 @@ def window(qapp: Any, et: ExifTool, tmp_path: Path) -> Iterator[Any]:
     """The main window over a fresh session, sized like a small laptop screen."""
     from app.core.thumbs import ThumbCache
     from app.ui.window import MainWindow
-    from app.ui.workers import PreviewWorker, SessionWorker, ThumbLoader
+    from app.ui.workers import BatchWorker, PreviewWorker, SessionWorker, ThumbLoader
     from app.workspace.prefs import Prefs
     from app.workspace.session import Session
 
     worker = SessionWorker(lambda: Session(et, tmp_path / "app", Prefs()))
     thumbs = ThumbLoader(ThumbCache(tmp_path / "thumbs"))
     previews = PreviewWorker()
-    w = MainWindow(worker, thumbs, previews)
+    batches = BatchWorker(cores=2)
+    w = MainWindow(worker, thumbs, previews, batches)
     w.resize(1366, 768)
     yield w
+    batches.stop()
+    batches.wait()
     worker.close()
     thumbs.stop()
     previews.stop()

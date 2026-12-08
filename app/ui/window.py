@@ -5,27 +5,28 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QComboBox, QFrame, QLabel, QProgressBar, QStackedWidget, QToolButton, QWidget
 
+from app.core.settings import Settings
+from app.jobs.pipeline import FileResult
+from app.jobs.plan import Batch
+from app.jobs.scheduler import Progress
+from app.ui.canvas import State
+from app.ui.dialogs import ConfirmDialog, DoneAction, DoneDialog
 from app.ui.kit import boxed, button, column, combo, label, row
 from app.ui.settings_panel import SettingsPanel
-from app.ui.sources import SourcesPanel, count_text
+from app.ui.sources import SourcesPanel, count_text, duration_text, size_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
 from app.ui.views import PhotosPanel
-from app.ui.workers import Change, PreviewWorker, SessionWorker, ThumbLoader
+from app.ui.workers import BatchWorker, Change, PreviewWorker, SessionWorker, ThumbLoader
 from app.workspace.groups import source_groups
 from app.workspace.prefs import PRESETS, preset_changed
+from app.workspace.run import RunSummary
 from app.workspace.session import Snapshot
 
 MIN_SIZE = (1180, 700)
-
-
-def size_text(n: int) -> str:
-    if n >= 1 << 30:
-        return f"{n / (1 << 30):.1f} GB"
-    return f"{max(1, round(n / (1 << 20)))} MB"
 
 
 def space_text(needed: int | None, free: int | None) -> tuple[str, bool]:
@@ -37,13 +38,27 @@ def space_text(needed: int | None, free: int | None) -> tuple[str, bool]:
     return f"About {size_text(needed)} needed  ·  {size_text(free)} free", False
 
 
+def left_text(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    return "less than a minute left" if seconds < 60 else f"about {duration_text(seconds)} left"
+
+
 class MainWindow(QWidget):
-    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader, previews: PreviewWorker) -> None:
+    planned = Signal(object, object)  # Batch, Settings: sent from the session thread
+
+    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader, previews: PreviewWorker,
+                 batches: BatchWorker) -> None:
         super().__init__()
-        self.worker, self.thumbs, self.previews = worker, thumbs, previews
+        self.worker, self.thumbs, self.previews, self.batches = worker, thumbs, previews, batches
         self.snap: Snapshot | None = None
         self.inputs: list[Path] = []
         self.scanning = False
+        self.planning = False  # Start was pressed and the batch is being planned
+        self.stopping = False
+        self.closing = False  # the window waits for the batch to stop, then closes
+        self.closed = False
+        self.run_states: dict[Path, State] = {}
         self.error: str | None = None
         self.setObjectName("root")
         self.setWindowTitle(APP_TITLE)
@@ -66,6 +81,10 @@ class MainWindow(QWidget):
         worker.snapshot.connect(self.show_snapshot)
         worker.scan_progress.connect(self.show_progress)
         worker.failed.connect(self.show_failure)
+        self.planned.connect(self._run)
+        batches.progress.connect(self.show_run_progress)
+        batches.result.connect(self.show_result)
+        batches.finished.connect(self.show_finished)
         self._connect_settings()
         self._refresh()
         worker.submit(lambda s: None)  # the first snapshot carries the remembered settings
@@ -127,8 +146,24 @@ class MainWindow(QWidget):
         self.scan_bar.setTextVisible(False)
         self.scan_bar.setFixedSize(220, 8)
         self.start = button("Start", "play", "primary", "white")
-        bar = boxed(row(self.status, 12, self.scan_bar, 6, self.no_place, 2, self.no_date, None, self.space,
-                        16, self.start, spacing=8, margins=(20, 10, 16, 10)), "bottombar")
+        self.start.clicked.connect(self.start_run)
+        idle = QWidget()
+        idle.setLayout(row(self.status, 12, self.scan_bar, 6, self.no_place, 2, self.no_date, None, self.space,
+                           16, self.start, spacing=8, margins=(20, 10, 16, 10)))
+        self.run_name = label("")
+        self.run_count = label("", "muted")
+        self.run_bar = QProgressBar()
+        self.run_bar.setTextVisible(False)
+        self.run_bar.setFixedHeight(8)
+        self.stop = button("Stop", "stop")
+        self.stop.clicked.connect(self.stop_run)
+        running = QWidget()
+        running.setLayout(row(column(row(self.run_name, None, self.run_count, spacing=8), self.run_bar, spacing=8),
+                              28, self.stop, spacing=0, margins=(20, 10, 16, 10)))
+        self.bottom = QStackedWidget()
+        self.bottom.addWidget(idle)
+        self.bottom.addWidget(running)
+        bar = boxed(row(self.bottom), "bottombar")
         bar.setFixedHeight(68)
         return bar
 
@@ -172,8 +207,106 @@ class MainWindow(QWidget):
             self.add_inputs(paths)
 
     def closeEvent(self, e: QCloseEvent) -> None:  # noqa: N802
+        if self.batches.running:
+            if self.closing or self.confirm("Stop and quit?", "The photos in progress are finished first. The rest "
+                                            "are left: Start skips the photos already done.", "Stop and quit"):
+                self.closing = True
+                self.stop_run()
+            e.ignore()
+            return
+        self.closed = True
         self.worker.close()
         e.accept()
+
+    # ------------------------------------------------------------------ running the batch
+    def start_run(self) -> None:
+        """Plans on the session thread with the settings as they are now; `planned` brings the batch back."""
+        if not self.start.isEnabled():
+            return
+        self.planning, self.error = True, None
+        self._lock(True)
+        self.worker.submit(lambda s: self.planned.emit(s.plan(), s.settings))
+
+    def _run(self, batch: Batch, settings: Settings) -> None:
+        self.planning = False
+        if self.closed:
+            return
+        if batch.short_of_space and not self.confirm(
+                "Not enough space?", f"These photos may need up to {size_text(batch.bytes_needed)}, and the drive "
+                f"has {size_text(batch.bytes_free)} free. The estimate is generous, so they often fit.",
+                "Start anyway"):
+            self._lock(False)
+            return
+        self.stopping = False
+        self.run_states = {}
+        self.photos.show_run({})
+        self.run_name.setText("Starting…")
+        total = len(batch.photos) + len(batch.copies)
+        self.run_count.setText(f"0 of {total:,}")
+        self.run_bar.setRange(0, max(1, total))
+        self.run_bar.setValue(0)
+        self.stop.setEnabled(True)
+        self.bottom.setCurrentIndex(1)
+        self.batches.start(batch, settings)
+
+    def stop_run(self) -> None:
+        self.stopping = True
+        self.batches.stop()
+        self.stop.setEnabled(False)
+        self.run_name.setText("Stopping after the photos in progress…")
+
+    def show_run_progress(self, p: Progress) -> None:
+        for src in p.current:
+            self.run_states.setdefault(src, "running")
+        if not self.stopping:
+            names = [path.name for path in p.current]
+            more = f"  and {len(names) - 1} more" if len(names) > 1 else ""
+            self.run_name.setText(f"Processing  {names[0]}{more}" if names else "Finishing…")
+        self.run_count.setText("  ·  ".join(t for t in (f"{p.done:,} of {p.total:,}", left_text(p.eta_s)) if t))
+        self.run_bar.setRange(0, max(1, p.total))
+        self.run_bar.setValue(p.done)
+        self.photos.show_run(self.run_states)
+
+    def show_result(self, r: FileResult) -> None:
+        if r.mode != "copied":
+            self.run_states[r.src] = "failed" if r.status == "failed" else "done"
+
+    def show_finished(self, summary: RunSummary) -> None:
+        self.run_states = {src: state for src, state in self.run_states.items() if state != "running"}
+        self.photos.show_run(self.run_states, summary.raw_previews)
+        self.bottom.setCurrentIndex(0)
+        self._lock(False)
+        if self.closing:
+            self.close()
+            return
+        photos = {p.src for p in self.snap.photos} if self.snap else set()
+        look = list(dict.fromkeys(r.src for r in (*summary.failed, *summary.noted) if r.src in photos))
+        action = self.done_answer(summary, len(look))
+        if action == "report" and summary.report is not None:
+            self.open_path(summary.report)
+        elif action == "folder":
+            self.open_path(summary.out_root)
+        elif action == "show":
+            self.photos.show_only(look)
+
+    def _lock(self, on: bool) -> None:
+        """Nothing that changes the batch can be touched while it is planned or run."""
+        self.photos.set_running(on)
+        self.settings.set_running(on)
+        self.sources.set_running(on)
+        self.preset.setEnabled(not on)
+        self.setAcceptDrops(not on)
+        self._refresh()
+
+    # ------------------------------------------------------------------ questions, replaced in tests
+    def confirm(self, title: str, text: str, ok_text: str) -> bool:
+        return ConfirmDialog(self, title, text, ok_text).choice()
+
+    def done_answer(self, summary: RunSummary, look: int) -> DoneAction | None:
+        return DoneDialog(self, summary, look).choice()
+
+    def open_path(self, path: Path) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     # ------------------------------------------------------------------ showing state
     def show_snapshot(self, snap: Snapshot, changes: int) -> None:
@@ -201,6 +334,9 @@ class MainWindow(QWidget):
 
     def show_failure(self, message: str) -> None:
         self.error = message
+        if self.planning:
+            self.planning = False
+            self._lock(False)
         self._refresh()
 
     def _refresh(self) -> None:
@@ -216,6 +352,8 @@ class MainWindow(QWidget):
             self.status.setText("Add photos to begin.")
         elif self.scanning:
             self.status.setText("Reading the photos…")
+        elif self.planning:
+            self.status.setText("Getting ready…")
         else:
             self.status.setText(count_text(photos))
         self.status.setObjectName("warn" if self.error else "muted" if not ready else "")
@@ -229,4 +367,4 @@ class MainWindow(QWidget):
         self.space.setText(text)
         self.space.setObjectName("warn" if warn else "muted")
         self.space.style().polish(self.space)
-        self.start.setEnabled(ready and photos > 0)
+        self.start.setEnabled(ready and photos > 0 and not self.planning and not self.batches.running)

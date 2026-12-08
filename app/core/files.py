@@ -56,7 +56,18 @@ def copy_file(src: Path, dst: Path) -> None:
 
 
 def same_bytes(a: Path, b: Path) -> bool:
-    return filecmp.cmp(a, b, shallow=False)
+    try:
+        return filecmp.cmp(a, b, shallow=False)
+    except FileNotFoundError:
+        return False
+
+
+def file_size(path: Path) -> int | None:
+    """None when the file is no longer there."""
+    try:
+        return path.stat().st_size
+    except FileNotFoundError:
+        return None
 
 
 def _set_windows_created(path: Path, created_ns: int) -> None:

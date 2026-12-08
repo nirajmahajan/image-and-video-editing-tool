@@ -10,7 +10,7 @@ from PIL import Image
 from app.core.fingerprint import Origin
 from app.core.probe import Probe
 from app.core.settings import Settings
-from app.jobs.pipeline import FileResult, process_photo
+from app.jobs.pipeline import SOURCE_GONE, FileResult, process_photo
 from app.jobs.plan import Batch, CopyJob, PhotoJob, plan_batch
 from app.jobs.scheduler import CRASHED, RAM_SHARE, admits, estimate_bytes, run_batch
 from tests.test_pipeline import owner_overrides
@@ -126,6 +126,14 @@ def test_copies_run_first(tmp_path):
     assert (results[0].mode, results[0].warnings) == ("copied", ("video",))
     assert (tmp_path / "out" / "clip.mov").read_bytes() == b"video"
     assert snapshots[-1].done == snapshots[-1].total == 2
+
+
+def test_copy_of_removed_file_fails_alone(tmp_path):
+    copy = CopyJob(tmp_path / "clip.mov", tmp_path / "out" / "clip.mov", "video")
+    results, _ = run(batch_of([photo(tmp_path, "a.jpg", 2)], [copy]), cores=2)
+    gone = next(r for r in results if r.mode == "copied")
+    assert (gone.status, gone.bytes_in, gone.warnings) == ("failed", None, ("video", SOURCE_GONE))
+    assert next(r for r in results if r.mode != "copied").status == "done"
 
 
 def no_part_files(folder: Path) -> bool:

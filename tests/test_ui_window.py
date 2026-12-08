@@ -128,8 +128,8 @@ def test_stale_snapshot_is_ignored(window, root):
 
 
 def test_space_text():
-    assert space_text(3 << 30, 200 << 30) == ("About 3.0 GB needed  ·  200.0 GB free", False)
-    assert space_text(5 << 20, 1 << 20) == ("Not enough space: about 5 MB needed, 1 MB free", True)
+    assert space_text(3 << 30, 200 << 30) == ("About 3.0\u00a0GB needed  ·  200.0\u00a0GB free", False)
+    assert space_text(5 << 20, 1 << 20) == ("Not enough space: about 5\u00a0MB needed, 1\u00a0MB free", True)
     assert space_text(None, None) == ("", False)
 
 

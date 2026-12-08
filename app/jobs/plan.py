@@ -13,9 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.core.dates import CaptureDate, capture_date, typed_date
-from app.core.decode import reader
-from app.core.exiftool import ExifTool
-from app.core.files import copy_file, same_bytes
+from app.core.decode import Reader, reader
+from app.core.exiftool import ExifTool, ExifToolError
+from app.core.files import copy_file, file_size, same_bytes
 from app.core.fingerprint import Origin, origin, read_fingerprint
 from app.core.layout import render_lines, stamp_fields
 from app.core.places import (
@@ -58,6 +58,7 @@ class Scan:
     out_root: Path
     found: Mapping[Path, Path]  # every file → the input it was found under
     probes: Mapping[Path, Probe]
+    readers: Mapping[Path, Reader | None]  # judged once from each header, so a file removed later is still a photo
 
     def out_dir(self, path: Path) -> Path:
         if self.base:
@@ -166,11 +167,13 @@ def scan_inputs(inputs: list[Path], out_root: Path | None, et: ExifTool,
     found = _walk(items, out)
     paths = list(found)
     probes: dict[Path, Probe] = {}
+    readers: dict[Path, Reader | None] = {}
     for start in range(0, len(paths), PROBE_CHUNK):
         chunk = paths[start : start + PROBE_CHUNK]
         probes.update(zip(chunk, probe_many(et, chunk), strict=True))
+        readers.update((path, reader(path)) for path in chunk)
         on_progress(len(probes), len(paths))
-    return Scan(tuple(items), base, tuple(roots), out, found, probes)
+    return Scan(tuple(items), base, tuple(roots), out, found, probes, readers)
 
 
 def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
@@ -196,7 +199,7 @@ def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool
                 skipped.append((job.src, ALREADY_COPIED))
                 continue
             planned_copies.append(dataclasses.replace(job, dst=dst))
-            needed += job.src.stat().st_size
+            needed += file_size(job.src) or 0
             continue
         dst = names.claim(job.dst, _finished_check(job, settings, et))
         if dst is None:
@@ -242,8 +245,8 @@ def _walk(items: list[Path], out_root: Path) -> dict[Path, Path]:
     return found
 
 
-def _shots(probes: Mapping[Path, Probe], use_raw: bool) -> tuple[list[tuple[Path, tuple[Path, ...]]],
-                                                                  list[tuple[Path, str]]]:
+def _shots(probes: Mapping[Path, Probe], readers: Mapping[Path, Reader | None],
+           use_raw: bool) -> tuple[list[tuple[Path, tuple[Path, ...]]], list[tuple[Path, str]]]:
     """Photos as (pixel source, metadata sources), and the files to copy with the reason."""
     others: list[tuple[Path, str]] = []
     groups: dict[tuple[Path, str], tuple[list[Path], list[Path]]] = defaultdict(lambda: ([], []))
@@ -252,7 +255,7 @@ def _shots(probes: Mapping[Path, Probe], use_raw: bool) -> tuple[list[tuple[Path
             others.append((path, VIDEO))
         elif p.animated:
             others.append((path, ANIMATED))
-        elif (kind := reader(path)) is None:
+        elif (kind := readers[path]) is None:
             others.append((path, f"not an image ({p.file_type})" if p.file_type else "not an image"))
         else:
             groups[path.parent, path.stem.casefold()][kind != "libraw"].append(path)
@@ -293,7 +296,7 @@ def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: Exif
     has hashed every file an override could match, and a file missing from them has none.
     """
     probes = scan.probes
-    pairs, others = _shots(probes, settings.use_raw)
+    pairs, others = _shots(probes, scan.readers, settings.use_raw)
     sidecars = _sidecars(probes)
     attached = {src: _sidecar_for(metadata_from, sidecars) for src, metadata_from in pairs}
     others = [(src, reason) for src, reason in others if src not in attached.values()]
@@ -329,7 +332,12 @@ def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: Exif
 
 def _photo_job(shot: Shot, scan: Scan, settings: Settings, et: ExifTool) -> PhotoJob:
     own = scan.probes[shot.src]
-    found = origin(et, own, settings_hash(settings, shot.stamp_lines))
+    try:
+        found = origin(et, own, settings_hash(settings, shot.stamp_lines))
+    except (OSError, ExifToolError):
+        if shot.src.exists():
+            raise
+        found = Origin.NEW  # removed since the scan: the run reports it
     suffix = (shot.src.suffix if keeps_bytes(settings, own, found, pixel_steps(settings, found, shot.stamp_lines))
               else ".png" if settings.mode is Mode.UNCHANGED and settings.lossless_png else ".jpg")
     return PhotoJob(src=shot.src, dst=scan.out_dir(shot.src) / (shot.src.stem + suffix), probe=own,
@@ -355,7 +363,7 @@ def estimated_bytes(job: PhotoJob, settings: Settings) -> int:
     p = job.probe
     steps = pixel_steps(settings, job.origin, job.stamp_lines)
     if keeps_bytes(settings, p, job.origin, steps) or not p.pixels:
-        return job.src.stat().st_size
+        return file_size(job.src) or 0
     if settings.mode is Mode.TARGET:
         return round((settings.target_mb or 0) * MB)
     pixels = p.pixels

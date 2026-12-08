@@ -127,7 +127,7 @@ def _summary(results: Sequence[FileResult], skipped: int, total: int, report: Pa
           f"skipped {skipped}, failed {kinds['failed']}.")
     photos = [r for r in results if r.status == "done" and r.mode != "copied" and r.bytes_out is not None]
     if photos:
-        print(f"Photos: {_megabytes(sum(r.bytes_in for r in photos))} → "
+        print(f"Photos: {_megabytes(sum(r.bytes_in or 0 for r in photos))} → "
               f"{_megabytes(sum(r.bytes_out or 0 for r in photos))}")
     for r in results:
         if r.status == "failed":

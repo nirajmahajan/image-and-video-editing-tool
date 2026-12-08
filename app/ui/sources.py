@@ -20,6 +20,23 @@ def count_text(n: int, what: str = "photo") -> str:
     return f"{n:,} {what}" if n == 1 else f"{n:,} {what}s"
 
 
+NBSP = "\u00a0"  # keeps a number and its unit on one line when a label wraps
+
+
+def size_text(n: int) -> str:
+    if n >= 1 << 30:
+        return f"{n / (1 << 30):.1f}{NBSP}GB"
+    return f"{max(1, round(n / (1 << 20)))}{NBSP}MB"
+
+
+def duration_text(seconds: float) -> str:
+    """Rounded the way a person says it: "45 s", "11 min", "1 h 5 min"."""
+    if seconds < 60:
+        return f"{max(1, round(seconds))}{NBSP}s"
+    minutes = round(seconds / 60)
+    return f"{minutes}{NBSP}min" if minutes < 60 else f"{minutes // 60}{NBSP}h {minutes % 60}{NBSP}min"
+
+
 class SourcesPanel(QFrame):
     add_requested = Signal(list)  # list[Path]
     remove_requested = Signal(list)  # list[Path]
@@ -55,6 +72,11 @@ class SourcesPanel(QFrame):
         self.add_photos.clicked.connect(self._choose_photos)
         self.change_out.clicked.connect(self._choose_out)
         self.show_sources((), None)
+
+    def set_running(self, running: bool) -> None:
+        """The list stays readable; adding, removing and choosing where to save wait until the photos are done."""
+        for b in (self.add_folder, self.add_photos, self.change_out, *self.findChildren(QToolButton)):
+            b.setEnabled(not running)
 
     def show_sources(self, sources: Sequence[SourceGroup], out_root: Path | None, reading: bool = False) -> None:
         """While `reading`, the photo counts are not known yet."""

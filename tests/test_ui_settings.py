@@ -8,7 +8,7 @@ from app.core.thumbs import ThumbCache
 from app.ui.dialogs import EditLinesDialog
 from app.ui.settings_panel import AUTO, TYPE
 from app.ui.window import MainWindow
-from app.ui.workers import PreviewWorker, SessionWorker, ThumbLoader
+from app.ui.workers import BatchWorker, PreviewWorker, SessionWorker, ThumbLoader
 from app.workspace.lines import Part
 from app.workspace.prefs import PRESETS, load_prefs
 from app.workspace.session import Session
@@ -122,7 +122,7 @@ def test_settings_restored_after_restart(loaded, et, tmp_path):
     app_dir = tmp_path / "app"
     worker = SessionWorker(lambda: Session(et, app_dir, load_prefs(app_dir)))
     thumbs, previews = ThumbLoader(ThumbCache(tmp_path / "thumbs")), PreviewWorker()
-    again = MainWindow(worker, thumbs, previews)
+    again = MainWindow(worker, thumbs, previews, BatchWorker())
     try:
         wait_until(lambda: again.snap is not None)
         assert again.snap.settings.frame.kind == "mat" and again.snap.settings.mode is Mode.MANUAL

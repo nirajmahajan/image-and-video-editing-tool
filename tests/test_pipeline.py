@@ -21,6 +21,7 @@ from app.jobs.pipeline import (
     GAIN_MAP_DROPPED,
     KEPT,
     RAW_PREVIEW_USED,
+    SOURCE_GONE,
     STAMPED_BEFORE,
     process_photo,
 )
@@ -124,6 +125,17 @@ def test_no_date_no_place_still_done(et, tmp_path, fixtures_dir):
     assert (r.status, r.mode, r.date_source, r.place_source) == ("done", "auto", None, None)
     assert r.dst.suffix == ".jpg" and r.distance is not None
     assert size(r.dst)[0] > 1200  # framed
+
+
+def test_source_removed_after_planning_fails_alone(et, tmp_path, fixtures_dir):
+    root = tree(tmp_path, fixtures_dir, {"a.jpg": "formats/small.jpg", "b.jpg": "formats/gray.jpg"})
+    settings = Settings()
+    batch = plan_batch([root], settings, owner_overrides(), et, tmp_path / "app", lambda _p: PLENTY)
+    (root / "b.jpg").unlink()
+    a, b = (process_photo(job, settings, et) for job in batch.photos)
+    assert a.status == "done"
+    assert (b.status, b.dst, b.bytes_in, b.warnings) == ("failed", None, None, (SOURCE_GONE,))
+    assert not (batch.out_root / "b.jpg").exists()
 
 
 def test_original_untouched(et, tmp_path, fixtures_dir):

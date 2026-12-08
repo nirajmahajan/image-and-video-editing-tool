@@ -43,7 +43,10 @@ class DecodeError(Exception):
         self.reason = reason
 
 
-def reader(path: Path) -> Literal["libraw", "pillow"] | None:
+Reader = Literal["libraw", "pillow"]
+
+
+def reader(path: Path) -> Reader | None:
     """The decoder `decode` will use, judged from the file's header; None when neither can open it."""
     if _libraw_opens(path):
         return "libraw"
