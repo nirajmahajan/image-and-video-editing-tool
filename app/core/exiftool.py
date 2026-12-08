@@ -16,7 +16,8 @@ from app.tools import exiftool_cmd
 
 READ_ARGS = ("-j", "-G1", "-a", "-n", "-struct", "-charset", "iptc=UTF8")
 _SUMMARY = re.compile(r"\d+ (image files|files|directories) ")
-_MINOR = "Warning: [minor]"
+_MINOR = "warning: [minor]"
+_NOTHING_TO_COPY = "Warning: No writable tags set from "
 _CSTR_ESCAPES = str.maketrans({"\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"})
 
 
@@ -112,9 +113,10 @@ class ExifTool:
                 raise ExifToolError(f"ExifTool stopped unexpectedly: {e}") from e
             out = self._collect(self._out, marker.encode())
             err = self._collect(self._err, marker.encode()).decode("utf-8", "replace")
-        messages = [m.strip() for m in err.splitlines() if m.strip() and not _SUMMARY.match(m.strip())]
-        self.last_minor_warnings = [m for m in messages if m.startswith(_MINOR)]
-        problems = [m for m in messages if not m.startswith(_MINOR)]
+        messages = [m.strip() for m in err.splitlines()
+                    if m.strip() and not _SUMMARY.match(m.strip()) and not m.startswith(_NOTHING_TO_COPY)]
+        self.last_minor_warnings = [m for m in messages if m.lower().startswith(_MINOR)]
+        problems = [m for m in messages if not m.lower().startswith(_MINOR)]
         if problems:
             raise ExifToolError("; ".join(problems))
         return out

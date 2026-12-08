@@ -64,3 +64,14 @@ def test_session_reused(fixtures_dir):
         started = {c.pid for c in me.children()} - before
         assert started == {session.pid}
     assert session.pid is None
+
+
+def test_minor_warning_any_case(fixtures_dir, raw, et, tmp_path):
+    target = shutil.copy(fixtures_dir / "formats/small.jpg", tmp_path / "a.jpg")
+    et.run("-overwrite_original", "-tagsFromFile", str(raw("iphone.dng")), "-all:all", str(target))
+    assert any("[Minor]" in w for w in et.last_minor_warnings)
+
+
+def test_nothing_to_copy_is_not_an_error(fixtures_dir, et, tmp_path):
+    target = shutil.copy(fixtures_dir / "formats/small.jpg", tmp_path / "a.jpg")
+    et.run("-overwrite_original", "-tagsFromFile", str(fixtures_dir / "formats/small.png"), "-all:all", str(target))

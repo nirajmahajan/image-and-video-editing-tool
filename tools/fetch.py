@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -81,6 +84,31 @@ ASSETS = (
 )
 
 
+TAG_RULES_VERSION = "1"
+
+
+def write_tag_rules(exiftool_dir: Path) -> None:
+    """(group, tag) pairs ExifTool writes back when copying into a JPEG; used by app/core/metadata.py."""
+    windows = sys.platform == "win32"
+    cmd = [str(exiftool_dir / "exiftool.exe")] if windows else ["/usr/bin/perl", str(exiftool_dir / "exiftool")]
+
+    def copyable(group: str, tables: str) -> list[list[str]]:
+        xml = subprocess.run([*cmd, "-f", "-listx", group], capture_output=True, check=True).stdout.decode("utf-8")
+        pairs = set()
+        for table in re.finditer(r"<table name='([^']+)'[^>]*?\bg1='([^']+)'[^>]*>(.*?)</table>", xml, re.S):
+            if not re.fullmatch(tables, table.group(1)):
+                continue
+            for tag in re.finditer(r"<tag ([^>]*)>", table.group(3)):
+                attrs = dict(re.findall(r"(\w+)='([^']*)'", tag.group(1)))
+                flags = set(attrs.get("flags", "").split(","))
+                if attrs.get("writable") == "true" and not {"Unsafe", "Protected"} & flags:
+                    pairs.add((attrs.get("g1", table.group(2)), attrs["name"]))
+        return [list(p) for p in sorted(pairs)]
+
+    rules = {"exif": copyable("-EXIF:All", r"(Exif|GPS)::Main"), "maker_notes": copyable("-MakerNotes:All", r".+")}
+    (exiftool_dir / "tag_rules.json").write_text(json.dumps(rules, separators=(",", ":")), encoding="utf-8")
+
+
 def download(asset: Asset) -> Path:
     cached = DOWNLOADS / asset.sha256
     if cached.exists() and hashlib.sha256(cached.read_bytes()).hexdigest() == asset.sha256:
@@ -99,7 +127,7 @@ def download(asset: Asset) -> Path:
 
 def main() -> None:
     wanted = [a for a in ASSETS if a.platform in (None, sys.platform)]
-    stamp = hashlib.sha256("".join(a.sha256 for a in wanted).encode()).hexdigest()
+    stamp = hashlib.sha256(("".join(a.sha256 for a in wanted) + TAG_RULES_VERSION).encode()).hexdigest()
     marker = VENDOR / ".stamp"
     if marker.exists() and marker.read_text() == stamp:
         print("app/_vendor is up to date")
@@ -110,6 +138,7 @@ def main() -> None:
         dest = VENDOR / asset.folder
         dest.mkdir(parents=True, exist_ok=True)
         asset.unpack(archive, dest)
+    write_tag_rules(VENDOR / "exiftool")
     marker.write_text(stamp)
     print(f"unpacked {len(wanted)} assets into app/_vendor")
 

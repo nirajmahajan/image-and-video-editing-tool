@@ -277,20 +277,31 @@ tests/
 
 **Files:**
 - Create: `app/core/metadata.py`
+- Modify: `tools/fetch.py` (writes `app/_vendor/exiftool/tag_rules.json`), `app/tools.py`, `app/core/exiftool.py`
 - Test: `tests/test_metadata.py`
 
 **Interfaces:**
-- Produces: `write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int], thumbnail: bytes, sidecar: Path | None, processed_twin: Path | None, extra: Mapping[str, str], remove_gps: bool) -> list[str]` (returns minor warnings); `reattach_trailer(src: Path, dst: Path) -> None`; `unexpected_losses(src_tags: Mapping[str, Any], dst_tags: Mapping[str, Any]) -> list[str]`; `EXPECTED_LOSS_GROUPS: frozenset[str]` (the structure groups in the findings).
+- Produces: `write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int], thumbnail: bytes, sidecar: Path | None, processed_twin: Path | None, extra: Mapping[str, str], remove_gps: bool) -> Written` (`Written`: `warnings: list[str]` (minor ExifTool warnings), `thumbnail_kept: bool`, `losses: list[str]` (`"Group:Tag lost"` / `"Group:Tag changed"`)); the motion-photo trailer is rebuilt inside it. `read_all(et, path) -> dict[str, Any]` (`Family0:Family1:Tag` keys); `unexpected_losses(expected, actual, rules: TagRules) -> list[str]`; `tag_rules() -> TagRules`; `EXPECTED_LOSS_GROUPS: frozenset[str]`.
 
-- [ ] **Step 1:** Tests:
-  - `test_roundtrip_no_unexpected_loss` (parametrised over every fixture and raw): `unexpected_losses(...) == []`.
-  - `test_iptc_utf8_survives`, `test_makernotes_survive_cr3`, `test_gps_precision_exact`.
-  - `test_thumbnail_dropped_when_exif_would_overflow`: the Nikon sample's output has one EXIF APP1 segment ≤ 65,533 bytes and no thumbnail; a small JPEG keeps a thumbnail.
-  - `test_sidecar_merged`: keywords from `IMG_0001.xmp` are in the output.
-  - `test_motion_photo_plays`: `-b -EmbeddedVideoFile` from the output equals the source MP4 bytes.
+- [x] **Step 1:** Tests:
+  - `test_roundtrip_no_unexpected_loss` (every readable photo fixture) and `test_roundtrip_no_unexpected_loss_raw` (every raw, the Ultra HDR motion photo and the Apple gain-map JPEG): `losses == []`; raws give only `[minor]` warnings.
+  - `test_orientation_and_size_follow_the_pixels`, `test_iptc_utf8_survives`, `test_makernotes_survive_cr3`, `test_gps_precision_exact`.
+  - `test_thumbnail_dropped_when_exif_would_overflow`: a JPEG with a 60,000-character description gets one EXIF APP1 segment ≤ 65,533 bytes and no thumbnail; a small JPEG keeps a thumbnail. (The Nikon sample's EXIF fits with a thumbnail, because ExifTool does not copy its unsafe MakerNotes entries.)
+  - `test_sidecar_merged`: the description, date and city from `IMG_0001.xmp` are in the output.
+  - `test_processed_twin_wins_and_raw_fills_in`, `test_xmp_namespaces_exiftool_cannot_write_are_kept`.
+  - `test_motion_photo_plays`: the output ends with the source MP4 bytes after the JPEG's EOI, and the directory lists Primary and MotionPhoto with the video's length.
+  - `test_gain_map_dropped_motion_kept`: the Ultra HDR motion photo keeps its video and HDR+ maker note; the gain map item, `hdrgm` XMP and MPF are gone.
   - `test_written_date_and_place`: `extra` values appear in `ExifIFD:DateTimeOriginal`, `IPTC:City`, `XMP-photoshop:City`.
-  - `test_remove_gps`: with `remove_gps=True` the output has no GPS tags and nothing else is lost.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added the metadata copy and check".
+  - `test_remove_gps` and `test_remove_gps_from_the_motion_video`: no GPS tags in the photo or its embedded video, and nothing else lost.
+  - `test_unexpected_losses_rules`, `test_tag_rules_come_from_exiftool`; `test_minor_warning_any_case` and `test_nothing_to_copy_is_not_an_error` in `test_exiftool.py`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added the metadata copy and check".
+
+  Decisions:
+  - **Which tags must survive** comes from ExifTool's own tag tables, written to `tag_rules.json` by `tools/fetch.py` for the pinned ExifTool. EXIF: the (IFD, tag) pairs of `Exif::Main`/`GPS::Main` that are writable and not unsafe or protected, so raw and DNG structure tags are not losses. MakerNotes: writable, not unsafe or protected (raw-container data such as CR3 boxes, SR2 and the RAF header is filed under MakerNotes but is not). XMP and IPTC: every tag. Other families are the source container's (HEIF boxes, PNG chunks) and have no place in a JPEG.
+  - **XMP is copied twice:** first as a whole packet, which keeps namespaces ExifTool cannot copy tag by tag (Apple's matte namespace), then tag by tag with our edits; one command cannot do both, because the packet copy overrides the edits. A packet over 64 KB skips the first copy; the tag copy splits it into extended XMP.
+  - **Motion photos and gain maps:** the trailer is cut by the directory lengths and paddings (padding follows its item); the gain map item is dropped, the rest is re-appended after the new JPEG, and the directory is written fresh (copying it as well would append to the list). `hdrgm` XMP is removed; MPF is never copied. The older MicroVideo layout is handled by its offset. With "Remove GPS", the embedded video's location is removed too.
+  - **Values** compare as numbers within 1e-4 relative when both sides are numbers or number lists (ExifTool prints long numbers as strings; APEX shutter speed moves in the fifth digit), otherwise exactly.
+  - **ExifTool messages:** `[Minor]` and `[minor]` both count as minor; "No writable tags set from" (a source with nothing to copy) is not a problem.
 
 ### Task 12: Fingerprint and own-output detection
 
