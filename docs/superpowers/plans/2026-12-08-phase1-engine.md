@@ -182,14 +182,15 @@ tests/
 **Interfaces:**
 - Consumes: `Probe`, `CaptureDate`, `ExifTool`, `app.tools.geo_dir`
 - Produces:
-  - `class PlaceSource(StrEnum)`: `PHOTO, FOLDER, SESSION, FILE, CACHE, AUTO, ONLINE, BORROWED`.
+  - `class PlaceSource(StrEnum)`: `PHOTO, FOLDER, SESSION, FILE, AUTO, ONLINE, BORROWED` (a cached result keeps the source it was found by).
   - `@dataclass(frozen=True) class Place`: `text: str`, `source: PlaceSource`, `city`, `region`, `country`, `country_code` (each `str | None`).
   - `@dataclass class FieldOverrides`: `photo: dict[str, str]` (key: file content SHA-256), `folder: dict[Path, str]`, `session: str | None` (`None` = Auto). `Overrides = dict[Literal["place", "date", "owner", "caption"], FieldOverrides]`: the same mechanism for every stamp field.
   - `resolve_override(fo: FieldOverrides, path: Path, content_hash: str) -> tuple[str, PlaceSource] | None` (photo, then nearest folder up the tree, then session).
   - `class OverrideStore`: `load(input_root: Path) -> Overrides` and `save(input_root: Path, o: Overrides)`, kept as JSON in the user's app-data folder (never in the input folder), one file per input root.
   - `class Geolocator`: `lookup(lat: float, lon: float) -> Place | None` through `-api GeoDir=<geo_dir> -api "geolocation=LAT,LON,num=5" -api GeolocMaxDist=10`, choosing the most populous of the results; results cached in a JSON file keyed by coordinates rounded to 3 decimals.
   - `class OnlineGeocoder` (Nominatim, off by default, 1 request/s, permanent cache).
-  - `resolve_places(items: list[tuple[Path, str, Probe, CaptureDate | None]], overrides: Overrides, geo: Geolocator, online: OnlineGeocoder | None, home_country: str | None) -> dict[Path, Place | None]`.
+  - Helpers: `empty_overrides() -> Overrides`, `content_hash(path) -> str`, `file_place(p: Probe) -> Place | None`, `format_place(p: Place, home_country: str | None) -> str`.
+  - `resolve_places(items: list[tuple[Path, str | None, Probe, CaptureDate | None]], overrides: Overrides, geo: Geolocator, online: OnlineGeocoder | None, home_country: str | None) -> dict[Path, Place | None]`.
 
 - [ ] **Step 1:** Tests:
   - `test_lookup_prefers_populous`: 18.5204, 73.8567 → city "Pune", region "Maharashtra".
