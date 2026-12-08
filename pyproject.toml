@@ -17,6 +17,9 @@ dependencies = [
 [project.scripts]
 ivet = "app.cli.main:main"
 
+[project.gui-scripts]
+ivet-gui = "app.ui.app:main"
+
 [dependency-groups]
 dev = [
     "cmake==4.5.1",

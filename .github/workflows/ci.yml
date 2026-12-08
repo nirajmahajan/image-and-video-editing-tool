@@ -12,6 +12,8 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
     defaults:
       run:
         shell: bash

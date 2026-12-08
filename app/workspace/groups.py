@@ -21,6 +21,33 @@ FOUND = frozenset({PlaceSource.FILE, PlaceSource.AUTO, PlaceSource.ONLINE, Place
 SetBy = Literal["This folder", "Folder above", "All photos", "GPS", "Several", "Not set"]
 
 
+@dataclass(frozen=True)
+class SourceGroup:
+    """A folder added to the session, or the photos picked one by one from one folder."""
+
+    folder: Path
+    paths: tuple[Path, ...]
+    picked: bool
+    photos: int
+
+
+def source_groups(inputs: Sequence[Path], roots: Sequence[Path],
+                  photos: Sequence[PhotoInfo]) -> tuple[SourceGroup, ...]:
+    """`roots[i]` is `inputs[i]` when that is a folder, else the folder holding it."""
+    groups: dict[tuple[Path, bool], list[Path]] = {}
+    for item, root in zip(inputs, roots, strict=True):
+        groups.setdefault((root, item != root), []).append(item)
+    out = []
+    for (folder, picked), paths in groups.items():
+        if picked:
+            chosen = set(paths)
+            n = sum(1 for p in photos if p.src in chosen or p.key in chosen)
+        else:
+            n = sum(1 for p in photos if p.src.is_relative_to(folder))
+        out.append(SourceGroup(folder, tuple(paths), picked, n))
+    return tuple(out)
+
+
 def _when(d: CaptureDate) -> datetime:
     return d.value.replace(tzinfo=None)
 

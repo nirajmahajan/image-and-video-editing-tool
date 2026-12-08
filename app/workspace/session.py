@@ -37,9 +37,11 @@ from app.workspace.groups import (
     FolderRow,
     PlaceGroup,
     PlaceGroups,
+    SourceGroup,
     TimeGroup,
     folder_rows,
     place_groups,
+    source_groups,
     timeline,
 )
 from app.workspace.prefs import Prefs, apply_preset, same_place, save_prefs
@@ -62,6 +64,7 @@ class PhotoInfo:
 @dataclass(frozen=True)
 class Snapshot:
     version: int
+    sources: tuple[SourceGroup, ...]
     photos: tuple[PhotoInfo, ...]
     places: PlaceGroups
     timeline: tuple[TimeGroup, ...]
@@ -120,17 +123,17 @@ class Session:
 
     def set_inputs(self, paths: Sequence[Path], on_progress: Progress = lambda done, total: None) -> None:
         """Scans the inputs and loads the overrides remembered for them, keeping any made this session."""
+        scan = scan_inputs(list(paths), self.out_root, self.et, on_progress) if paths else None
         if self.scan:
             self.save()
         mine = self.overrides
-        self.inputs = list(paths)
+        self.inputs, self.scan = list(paths), scan
         if not self.inputs:
-            self.scan, self._shots, self._by_src, self._others = None, [], {}, []
+            self._shots, self._by_src, self._others = [], {}, []
             self.overrides = empty_overrides()
             self._apply_owner()
             self._version += 1
             return
-        self.scan = scan_inputs(self.inputs, self.out_root, self.et, on_progress)
         self.overrides = self.store.load(self._root())  # type: ignore[arg-type]
         for name, fo in mine.items():
             self.overrides[name].photo.update(fo.photo)
@@ -145,9 +148,10 @@ class Session:
             self._resolve()
 
     def set_out_root(self, out_root: Path | None, on_progress: Progress = lambda done, total: None) -> None:
-        self.out_root = out_root
         if self.inputs:
             self.scan = scan_inputs(self.inputs, out_root, self.et, on_progress)
+        self.out_root = out_root
+        if self.inputs:
             self._resolve()
 
     def _apply_owner(self) -> None:
@@ -161,6 +165,10 @@ class Session:
         self._version += 1
 
     # ------------------------------------------------------------------ the user's changes
+    def _present(self, photos: Sequence[Path]) -> list[Path]:
+        """The photos still in the batch: a request can name photos whose folder was removed meanwhile."""
+        return [src for src in photos if src in self._by_src]
+
     def _key(self, src: Path) -> Path:
         return self._by_src[src].metadata_from[-1]
 
@@ -183,7 +191,7 @@ class Session:
             value = self.canonical_place(value) if name == "place" else value.strip()
         fo = self.overrides[name]
         if scope == "photos":
-            for src in photos:
+            for src in self._present(photos):
                 digest = self._digest(src)
                 if value is None:
                     fo.photo.pop(digest, None)
@@ -230,7 +238,7 @@ class Session:
     def accept_guesses(self, photos: Sequence[Path]) -> None:
         """Guessed places become the user's own, so they stay even if the photo they came from leaves the batch."""
         fo = self.overrides["place"]
-        for src in photos:
+        for src in self._present(photos):
             place = self._by_src[src].place
             if place and place.source is PlaceSource.BORROWED:
                 fo.photo[self._digest(src)] = place.text
@@ -238,7 +246,7 @@ class Session:
 
     def shift_dates(self, photos: Sequence[Path], delta: timedelta) -> None:
         fo = self.overrides["date"]
-        for src in photos:
+        for src in self._present(photos):
             d = self._by_src[src].date
             if d:
                 fo.photo[self._digest(src)] = date_text(shift(d, delta))
@@ -274,7 +282,9 @@ class Session:
                 needed += sum(src.stat().st_size for src, _ in self._others if src.exists())
             free = free_space(self.scan.out_root)
         return Snapshot(
-            version=self._version, photos=infos, places=groups, timeline=timeline(infos),
+            version=self._version, photos=infos,
+            sources=source_groups(self.scan.inputs, self.scan.roots, infos) if self.scan else (),
+            places=groups, timeline=timeline(infos),
             folders=folder_rows(infos, self.scan.roots if self.scan else (), self.overrides["place"],
                                 self.settings.date_format),
             without_place=len(groups.none), without_date=sum(1 for p in infos if not p.date),

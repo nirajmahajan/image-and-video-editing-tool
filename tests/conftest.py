@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import time
 import tracemalloc
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -99,3 +100,28 @@ def fixtures_dir(raw: Callable[[str], Path], et: ExifTool) -> Path:
 @pytest.fixture(scope="session")
 def manifest(fixtures_dir: Path) -> dict[str, dict[str, Any]]:
     return json.loads((fixtures_dir / "MANIFEST.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="session")
+def qapp() -> Any:
+    """The Qt application, offscreen, styled as the app styles itself."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+
+    from app.ui.theme import QSS
+
+    app = QApplication.instance() or QApplication([])
+    app.setStyle("Fusion")
+    app.setStyleSheet(QSS)
+    return app
+
+
+def wait_until(condition: Callable[[], object], timeout: float = 20.0) -> None:
+    """Runs the Qt event loop until `condition()` holds."""
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting for the window")
+        QTest.qWait(10)
