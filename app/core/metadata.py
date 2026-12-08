@@ -156,6 +156,23 @@ def write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int],
     return Written(list(dict.fromkeys(warnings)), thumbnail_kept, losses)
 
 
+def update_kept(et: ExifTool, path: Path, *, sidecar: Path | None, extra: Mapping[str, str],
+                remove_gps: bool) -> list[str]:
+    """Changes to a file whose bytes are otherwise kept: the sidecar's XMP, approved tags and GPS removal."""
+    if not (sidecar or extra or remove_gps):
+        return []
+    args = ["-overwrite_original", "-n", "-charset", "iptc=UTF8"]
+    if sidecar:
+        args += ["-tagsFromFile", str(sidecar), "-XMP:all"]
+    if any(k.startswith("IPTC:") for k in extra):
+        args.append("-IPTC:CodedCharacterSet=UTF8")
+    args += [f"-{tag}={value}" for tag, value in extra.items()]
+    if remove_gps:
+        args += ["-GPS:all=", "-XMP-exif:GPS*="]
+    et.run(*args, str(path))
+    return et.last_minor_warnings
+
+
 def read_all(et: ExifTool, path: Path) -> dict[str, Any]:
     """Every tag as `Family0:Family1:Tag`; a tag found twice in one group keeps all its values in a tuple."""
     out = et.run(*VERIFY_READ, str(Path(path).absolute()))

@@ -40,6 +40,7 @@ ALREADY_COPIED = "already copied"
 # Rough upper bounds of output bytes per pixel, for the free-space warning only.
 _BYTES_PER_PIXEL = {Mode.AUTO: 0.6, Mode.MANUAL: 1.0, Mode.UNCHANGED: 2.0}
 _LOSSLESS_BYTES_PER_PIXEL = 3.0
+MB = 1 << 20  # as Windows Explorer counts them
 
 
 class PlanError(Exception):
@@ -96,9 +97,14 @@ def pixel_steps(settings: Settings, origin: Origin, stamp_lines: tuple[str, ...]
     return tuple(steps)
 
 
-def keeps_bytes(settings: Settings, origin: Origin, steps: tuple[str, ...]) -> bool:
+def keeps_bytes(settings: Settings, p: Probe, origin: Origin, steps: tuple[str, ...]) -> bool:
     """Whether the output is the source file itself, with at most its metadata changed."""
-    return origin is Origin.OURS_SAME or (settings.mode is Mode.UNCHANGED and not steps)
+    return origin is Origin.OURS_SAME or (settings.mode is Mode.UNCHANGED and not steps and keepable(settings, p))
+
+
+def keepable(settings: Settings, p: Probe) -> bool:
+    """GPS inside an appended motion video can only be removed by rebuilding the file around it."""
+    return not (settings.remove_gps and p.motion_video)
 
 
 def _disk_free(path: Path) -> int:
@@ -266,7 +272,7 @@ def _photo_jobs(shots: list[tuple[Path, tuple[Path, ...]]], attached: Mapping[Pa
                               settings.date_format)
         lines = render_lines(settings.template, fields)
         found = origin(et, probes[src], settings_hash(settings, lines))
-        suffix = (src.suffix if keeps_bytes(settings, found, pixel_steps(settings, found, lines))
+        suffix = (src.suffix if keeps_bytes(settings, probes[src], found, pixel_steps(settings, found, lines))
                   else ".png" if settings.mode is Mode.UNCHANGED and settings.lossless_png else ".jpg")
         jobs.append(PhotoJob(src=src, dst=out_dir(src) / (src.stem + suffix), probe=probes[src],
                              metadata_from=metadata_from,
@@ -290,10 +296,10 @@ def _finished_check(job: PhotoJob, settings: Settings, et: ExifTool) -> Callable
 def _estimated_bytes(job: PhotoJob, settings: Settings) -> int:
     p = job.probe
     steps = pixel_steps(settings, job.origin, job.stamp_lines)
-    if keeps_bytes(settings, job.origin, steps) or not p.pixels:
+    if keeps_bytes(settings, p, job.origin, steps) or not p.pixels:
         return job.src.stat().st_size
     if settings.mode is Mode.TARGET:
-        return round((settings.target_mb or 0) * 1e6)
+        return round((settings.target_mb or 0) * MB)
     pixels = p.pixels
     if settings.resize != "none":
         kind, n = settings.resize

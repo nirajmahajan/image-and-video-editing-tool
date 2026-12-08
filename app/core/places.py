@@ -249,8 +249,32 @@ def file_place(p: Probe) -> Place | None:
         text=str(name), source=PlaceSource.FILE, city=str(name),
         region=t.get("IPTC:Province-State") or t.get("XMP-photoshop:State"),
         country=t.get("IPTC:Country-PrimaryLocationName") or t.get("XMP-photoshop:Country"),
-        country_code=t.get("IPTC:Country-PrimaryLocationCode") or t.get("XMP-iptcCore:CountryCode"),
+        country_code=(_two_letter(t.get("XMP-iptcCore:CountryCode"))
+                      or _two_letter(t.get("IPTC:Country-PrimaryLocationCode"))),
     )
+
+
+def _two_letter(code: object) -> str | None:
+    """ISO 3166 two-letter codes, the kind the place database and the home-country setting use."""
+    text = str(code).strip().upper() if code is not None else ""
+    return text if len(text) == 2 else None
+
+
+def place_tags(p: Place) -> dict[str, str]:
+    """IPTC and XMP location fields holding `p`; fields it lacks are cleared so no stale level is left behind.
+
+    The country code goes to XMP only: IPTC's field takes three-letter codes, and the place database has two.
+    """
+    values = {"city": p.city or p.text, "region": p.region or "", "country": p.country or "",
+              "code": p.country_code or "", "sub": ""}
+    fields = {
+        "city": ("IPTC:City", "XMP-photoshop:City"),
+        "region": ("IPTC:Province-State", "XMP-photoshop:State"),
+        "country": ("IPTC:Country-PrimaryLocationName", "XMP-photoshop:Country"),
+        "code": ("XMP-iptcCore:CountryCode",),
+        "sub": ("IPTC:Sub-location", "XMP-iptcCore:Location"),
+    }
+    return {tag: values[name] for name, tags in fields.items() for tag in tags}
 
 
 def format_place(p: Place, home_country: str | None) -> str:

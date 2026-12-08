@@ -105,6 +105,18 @@ def typed_date(text: str) -> CaptureDate:
     return CaptureDate(value=found[0], subsec=found[1], source="typed")
 
 
+def exif_date_tags(d: CaptureDate) -> dict[str, str]:
+    """EXIF capture tags holding `d`, so other programs (Google Photos among them) sort the photo by it."""
+    v = d.value
+    text = v.strftime("%Y:%m:%d %H:%M:%S")
+    tags = {"ExifIFD:DateTimeOriginal": text, "ExifIFD:CreateDate": text,
+            "ExifIFD:SubSecTimeOriginal": d.subsec or "", "ExifIFD:SubSecTimeDigitized": d.subsec or ""}
+    offset = v.strftime("%z")
+    offset = f"{offset[:3]}:{offset[3:5]}" if offset else ""
+    tags |= {"ExifIFD:OffsetTimeOriginal": offset, "ExifIFD:OffsetTimeDigitized": offset}
+    return tags
+
+
 def shift(d: CaptureDate, delta: timedelta) -> CaptureDate:
     return dataclasses.replace(d, value=d.value + delta)
 

@@ -355,24 +355,25 @@ tests/
 ### Task 14: One photo end to end
 
 **Files:**
-- Create: `app/core/pipeline.py`
+- Create: `app/jobs/pipeline.py` (beside the planner, whose `PhotoJob` it consumes)
+- Modify: `app/core/metadata.py` (`update_kept`), `app/core/encode.py` (`thumbnail_jpeg`), `app/core/dates.py` (`exif_date_tags`), `app/core/places.py` (`place_tags`; two-letter country codes), `app/jobs/plan.py` (`keeps_bytes` takes the probe; `keepable`)
 - Test: `tests/test_pipeline.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class PhotoResult` (`src`, `dst`, `status: Literal["done", "passed", "skipped", "failed"]`, `mode`, `distance`, `bytes_in`, `bytes_out`, `date_source`, `place_source`, `warnings: tuple[str, ...]`); `process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> PhotoResult`. Writes to `dst.with_name(dst.name + ".part")`, then renames; sets file created and modified times to the capture date.
+- Produces: `@dataclass(frozen=True) class PhotoResult` (`src`, `dst: Path | None`, `status: Literal["done", "passed", "skipped", "failed"]`, `mode: str` (the mode's value, or `"original kept"` when the output is the source file itself), `distance: float | None`, `bytes_in`, `bytes_out: int | None`, `date_source`, `place_source`, `warnings: tuple[str, ...]`); `process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> PhotoResult`. Writes to `dst.with_name(dst.name + ".part")`, then publishes without replacing anything; sets file created and modified times to the capture date. Never raises for one photo's failure: the result says `failed` with the reason.
 
-- [ ] **Step 1:** Tests:
-  - `test_b_to_b`: process a raw with default settings, then process the output with the same settings: identical SHA-256 and status `passed`.
-  - `test_already_stamped_not_restamped` with different settings.
-  - `test_unchanged_no_pixel_change_copies_bytes`; with a typed date only metadata changes and `ImageDataHash` stays equal.
-  - `test_auto_guard_keeps_small_saving_original`.
-  - `test_no_date_no_place_still_done`.
-  - `test_original_untouched`: source bytes and mtime unchanged.
-  - `test_failure_leaves_no_part_file`.
-  - `test_gain_map_dropped_and_reported`: with a frame the gain map is gone and the result carries a warning; in Unchanged with no pixel change it is kept.
-  - `test_unreadable_raw_uses_preview`: a DNG whose raw data is cut short but whose preview is intact gives an output flagged "raw preview used".
-  - `test_unicode_paths_end_to_end`: input and output under `Pune – दिवाळी/` work.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added the per-photo pipeline".
+- [x] **Step 1:** Tests: `test_b_to_b` (a Pixel DNG, then its output: identical SHA-256, status `passed`); `test_b_to_b_with_written_back_place`; `test_already_stamped_not_restamped`; `test_unchanged_no_pixel_change_copies_bytes` (and with a typed date only metadata changes and `ImageDataHash` stays equal); `test_auto_guard_keeps_small_saving_original`; `test_no_date_no_place_still_done`; `test_original_untouched`; `test_output_dated_by_capture`; `test_failure_leaves_no_part_file` (a truncated JPEG is reported and copied unchanged; a failure while writing metadata leaves nothing); `test_gain_map_dropped_and_reported`; `test_motion_photo_keeps_video`; `test_unreadable_raw_uses_preview`; `test_unicode_paths_end_to_end`; `test_place_written_back_and_gps_removed` (Auto and Unchanged); `test_lossless_png_output`; `test_noise_below_pass_mark_reported`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added the per-photo pipeline".
+
+  Decisions:
+  - The output is the source file itself when nothing changes its pixels (Unchanged with no stamp, frame or resize; Auto's guard on a JPEG saving under 10%). Only the sidecar's XMP, a typed date, a written-back place and GPS removal are applied to it. No fingerprint is added, so "copied byte for byte" holds literally when none of those apply; such outputs need none, because re-running Unchanged copies them again.
+  - With "Remove GPS" on, a motion photo is re-encoded rather than kept, because the GPS inside its appended video can only be removed by rebuilding the file (`write_metadata` does that).
+  - A kept file whose metadata ExifTool cannot write gets a warning, except when GPS removal was asked for: then the photo fails rather than publish a file that still carries GPS.
+  - The old tool's frame is checked only when a stamp or frame would be drawn; when found, nothing is drawn and the result says so.
+  - Typed dates are written as EXIF `DateTimeOriginal`, `CreateDate`, sub-seconds and offsets (cleared when the typed date has none). Written-back places fill IPTC and XMP city, state, country and sub-location, clearing the levels the place lacks; the country code goes to XMP only, because IPTC's field holds three-letter codes and would pad `IN` to `IN `, which made a re-run treat home photos as abroad and stamp them differently.
+  - A photo that fails to decode after planning is copied unchanged under its own name, as other unreadable files are.
+  - The EXIF thumbnail is made from the final pixels: at most 160 px, 8-bit sRGB.
+  - Target size counts MB as Windows Explorer does (2^20 bytes).
 
 ### Task 15: Scheduler and report
 

@@ -19,6 +19,7 @@ from app.core.settings import Mode
 GRID: tuple[float, ...] = tuple(round(1.04**k, 6) for k in range(-30, 29))
 ONE = GRID.index(1.0)
 TILE, ALIGN, WORST_TILES = 1024, 16, 8
+THUMBNAIL_SIDE = 160
 
 Tile = tuple[int, int, int, int]  # x, y, width, height
 
@@ -49,6 +50,17 @@ def encode(pixels: np.ndarray, icc: bytes | None, mode: Mode, *, pass_mark: floa
         case Mode.AUTO:
             return _auto(pixels, icc, pass_mark)
     raise ValueError(f"unknown mode {mode}")
+
+
+def thumbnail_jpeg(pixels: np.ndarray, icc: bytes | None) -> bytes:
+    """The EXIF thumbnail: at most 160 px a side, 8-bit sRGB, which is what viewers assume a thumbnail is."""
+    stride = max(1, max(pixels.shape[:2]) // (THUMBNAIL_SIDE * 4))
+    srgb, _ = _scoring_space(np.ascontiguousarray(pixels[::stride, ::stride]), icc)
+    im = Image.fromarray(srgb)
+    im.thumbnail((THUMBNAIL_SIDE, THUMBNAIL_SIDE), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=85)
+    return out.getvalue()
 
 
 def tiles(w: int, h: int) -> list[Tile]:

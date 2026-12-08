@@ -13,11 +13,13 @@ from app.core.places import (
     Place,
     PlaceSource,
     empty_overrides,
+    file_place,
     format_place,
+    place_tags,
     resolve_override,
     resolve_places,
 )
-from app.core.probe import Probe
+from app.core.probe import Probe, probe
 from app.tools import geo_dir
 
 T0 = datetime(2024, 8, 8, 12, 0, 0)
@@ -162,3 +164,21 @@ def test_override_store_roundtrip(tmp_path):
     assert loaded["owner"].session == "© RVM"
     assert list(root.rglob("*")) == [root / "day1"]
     assert OverrideStore(app_dir).load(tmp_path / "other")["place"].session is None
+
+
+def test_written_place_reads_back_the_same(et, tmp_path, fixtures_dir):
+    path = tmp_path / "a.jpg"
+    shutil.copy(fixtures_dir / "formats" / "small.jpg", path)
+    et.run("-overwrite_original", "-IPTC:Country-PrimaryLocationCode=IND", "-XMP-photoshop:State=Kerala", str(path))
+    auto = Place("Pune", PlaceSource.AUTO, "Pune", "Maharashtra", "India", "IN")
+    et.run("-overwrite_original", "-charset", "iptc=UTF8",
+           *(f"-{k}={v}" for k, v in place_tags(auto).items()), str(path))
+    back = file_place(probe(et, path))
+    assert back is not None and back.country_code == "IN"
+    assert format_place(back, "IN") == "Pune, Maharashtra" and format_place(back, "FR") == "Pune, India"
+
+    typed = Place("Goa", PlaceSource.SESSION)
+    et.run("-overwrite_original", "-charset", "iptc=UTF8",
+           *(f"-{k}={v}" for k, v in place_tags(typed).items()), str(path))
+    back = file_place(probe(et, path))
+    assert back is not None and (back.text, back.region, back.country) == ("Goa", None, None)
