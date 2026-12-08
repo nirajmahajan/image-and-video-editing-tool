@@ -12,8 +12,8 @@ from PySide6.QtGui import (
     QColor, QFont, QIcon, QImage, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFrame, QLabel, QLineEdit, QMenu, QSizePolicy, QSlider, QSpinBox,
-    QToolButton, QWidget,
+    QCheckBox, QColorDialog, QComboBox, QFrame, QLabel, QLineEdit, QMenu, QPushButton, QSizePolicy, QSlider,
+    QSpinBox, QToolButton, QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate
@@ -308,13 +308,13 @@ class SettingsPanel(QFrame):
         self.target.setSuffix(" MB or less")
         self.target.setKeyboardTracking(False)
         self.target.valueChanged.connect(lambda v: self._change(target_mb=float(v)))
-        self.more_button = QToolButton()
+        self.more_button = QPushButton("More settings")
         self.more_button.setObjectName("more")
         self.more_button.setCheckable(True)
-        self.more_button.setText("More settings")
-        self.more_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.more_button.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.more_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.more_chevron = icon_label("chev", MUTED, 16)
+        self.more_chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.more_button.setLayout(row(None, self.more_chevron))
         self.more_button.toggled.connect(self._show_more)
         self.more = self._more_part()
         self.more.setVisible(False)
@@ -327,7 +327,7 @@ class SettingsPanel(QFrame):
             section("Frame"), row(*self.tiles.values(), spacing=4), 6,
             section("Size and quality"),
             row(_field("Size", self.size), _field("Quality", self.quality), spacing=10),
-            self.size_number, self.manual_row, self.target, self.quality_note, 4, row(self.more_button, None),
+            self.size_number, self.manual_row, self.target, self.quality_note, 4, self.more_button,
             self.more, None,
             spacing=10, margins=(16, 12, 20, 16))
         return lay
@@ -569,7 +569,7 @@ class SettingsPanel(QFrame):
 
     def _show_more(self, on: bool) -> None:
         self.more.setVisible(on)
-        self.more_button.setIcon(icon("chev" if not on else "down", MUTED, 14))
+        self.more_chevron.setPixmap(icon("down" if on else "chev", MUTED, 16))
 
     # ------------------------------------------------------------------ the user's changes
     def _change(self, **changes: Any) -> None:

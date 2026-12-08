@@ -127,11 +127,15 @@ def places_used(photos: Iterable[PhotoInfo]) -> tuple[tuple[str, int], ...]:
     return tuple(sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
-def places_label(used: Sequence[tuple[str, int]]) -> str:
-    """`Pune, Maharashtra`, or `Pune, Maharashtra + 2 more` when the photos get several places."""
+def places_label(used: Sequence[tuple[str, int]], without_place: int = 0) -> str:
+    """`Pune, Maharashtra`, or `Pune, Maharashtra + 2 more` when the photos get several places.
+
+    Photos left with no place count as one more, so a folder never reads as fully placed when it is not.
+    """
     if not used:
         return "No place"
-    return used[0][0] + (f" + {len(used) - 1} more" if len(used) > 1 else "")
+    more = len(used) - 1 + bool(without_place)
+    return used[0][0] + (f" + {more} more" if more else "")
 
 
 def folder_rows(photos: Sequence[PhotoInfo], roots: Iterable[Path], places: FieldOverrides,
@@ -150,19 +154,19 @@ def folder_rows(photos: Sequence[PhotoInfo], roots: Iterable[Path], places: Fiel
             return None
         kids = sorted({(folder / f.relative_to(folder).parts[0]) for f in by_folder
                        if folder in f.parents}, key=lambda f: f.name.casefold())
-        used = places_used(mine)
-        label, by = _folder_place(folder, root, mine, places, used)
+        used, without = places_used(mine), sum(1 for p in mine if not p.place)
+        label, by = _folder_place(folder, root, mine, places, used, without)
         dates = sorted((p.date for p in mine if p.date), key=_when)
         return FolderRow(folder, folder.name, len(mine), label, by,
                          date_range(dates[0], dates[-1], date_fmt) if dates else "",
-                         tuple(r for k in kids if (r := row(k, root))), used, sum(1 for p in mine if not p.place))
+                         tuple(r for k in kids if (r := row(k, root))), used, without)
 
     unique_roots = sorted({r for r in roots}, key=str)
     return tuple(r for root in unique_roots if (r := row(root, root)))
 
 
 def _folder_place(folder: Path, root: Path, mine: list[PhotoInfo], places: FieldOverrides,
-                  used: Sequence[tuple[str, int]]) -> tuple[str, SetBy]:
+                  used: Sequence[tuple[str, int]], without_place: int) -> tuple[str, SetBy]:
     """The folder's own or inherited place; otherwise the places its photos will actually get."""
     if folder in places.folder:
         return places.folder[folder], "This folder"
@@ -175,10 +179,10 @@ def _folder_place(folder: Path, root: Path, mine: list[PhotoInfo], places: Field
     if sources == {None}:
         return "No place", "Not set"
     if sources <= FOUND | {None}:
-        return places_label(used), "GPS"
+        return places_label(used, without_place), "GPS"
     if sources == {PlaceSource.SESSION}:
         return mine[0].place.text, "All photos"  # type: ignore[union-attr]
-    return places_label(used), "Several"
+    return places_label(used, without_place), "Several"
 
 
 @dataclass(frozen=True)

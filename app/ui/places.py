@@ -233,7 +233,7 @@ class PlacesView(QWidget):
         self.about = label("", "muted", wrap=True)
         self.banner = self._banner()
         self.tip = QWidget()
-        self.tip.setLayout(row(icon_label("pin", MUTED, 14), label(TIP, "small"), None, spacing=6))
+        self.tip.setLayout(row(icon_label("pin", MUTED, 14), label(TIP, "small", wrap=True), spacing=6))
         divider = QFrame()
         divider.setObjectName("divider")
         divider.setFixedWidth(1)

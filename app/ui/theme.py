@@ -40,6 +40,7 @@ QSS = f"""
 #drop {{ background: {PANEL}; border: 2px dashed {LINE}; border-radius: 14px; }}
 #hint {{ background: #EEF3EE; border-radius: 8px; }}
 #selbar {{ background: {ACCENT_SOFT}; border-radius: 10px; }}
+#selhint {{ background: {BG}; border-radius: 10px; }}
 #strong {{ font-weight: 600; }}
 #strongwarn {{ font-weight: 600; color: {WARN}; }}
 #smallwarn {{ color: {WARN}; font-size: 12px; }}
@@ -74,8 +75,9 @@ QToolButton#tab:disabled {{ color: {FAINT}; }}
 #segbox {{ background: #E8EBEF; border-radius: 8px; }}
 QToolButton#icon {{ border: none; background: transparent; padding: 3px; border-radius: 6px; }}
 QToolButton#icon:hover {{ background: #EEF0F3; }}
-QToolButton#more {{ border: none; background: transparent; color: {ACCENT}; padding: 4px 0; font-weight: 600; }}
-QToolButton#more:disabled {{ color: {FAINT}; }}
+QPushButton#more {{ border: none; background: transparent; color: {TEXT}; padding: 6px 0; text-align: left; }}
+QPushButton#more:hover {{ color: {ACCENT}; }}
+QPushButton#more:disabled {{ color: {FAINT}; }}
 QComboBox, QLineEdit {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 6px 10px;
     min-height: 22px; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}

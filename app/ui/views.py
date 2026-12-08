@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QIcon
+from PySide6.QtGui import QColor, QIcon, QResizeEvent
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QFrame, QHeaderView, QMenu, QStackedWidget, QTreeWidget, QTreeWidgetItem, QWidget,
 )
@@ -26,6 +26,13 @@ from app.workspace.session import PhotoInfo, Scope, Snapshot
 
 GRID, FOLDERS, TIMELINE, PLACES = range(4)
 ALL_DEVICES = "All cameras"
+# What the selection bar says with nothing selected, so selecting never moves the photos under the pointer.
+SELECT_HINTS = {
+    GRID: "Click a photo to select it; Shift-click another to take all in between.",
+    FOLDERS: "Click a folder to set a place, date or caption for all its photos.",
+    TIMELINE: "Drag across photos, or use “Select group” to take a whole outing.",
+    PLACES: "Click a photo to select it; Shift-click another to take all in between.",
+}
 
 
 def badges(photos: Sequence[PhotoInfo], raw_previews: frozenset[Path] = frozenset()) -> dict[Path, tuple[str, ...]]:
@@ -49,7 +56,7 @@ def timeline_sections(snap: Snapshot) -> list[Section]:
     for g in snap.timeline:
         members = [by_src[s] for s in g.photos]
         used = places_used(members)
-        place = places_label(used) if used else None
+        place = places_label(used, sum(1 for m in members if not m.place)) if used else None
         if g.day is None:
             title, detail = "No date", count_text(len(g.photos))
         else:
@@ -188,7 +195,7 @@ class PhotosPanel(QFrame):
         pv.ask_place_requested.connect(lambda: self.ask_place())
 
     # ------------------------------------------------------------------ building
-    def _selection_bar(self) -> QFrame:
+    def _selection_bar(self) -> QStackedWidget:
         self.sel_label = label("", "strong")
         self.set_place = button("Set place…", "pin")
         self.set_date = button("Set date…", "calendar")
@@ -199,12 +206,20 @@ class PhotosPanel(QFrame):
         menu.addAction("Clear what I set", self.clear_mine)
         self.more.setMenu(menu)
         self.clear_link = link("Clear")
+        self._bar_words = {b: b.text() for b in (self.set_place, self.set_date, self.caption)}
+        self._bar_wide = 0  # the action bar's width with words, measured while they show
         self.set_place.clicked.connect(lambda: self.ask_place())
         self.set_date.clicked.connect(lambda: self.ask_date())
         self.caption.clicked.connect(self.ask_caption)
         self.clear_link.clicked.connect(self.clear_selection)
-        return boxed(row(self.sel_label, 10, self.set_place, self.set_date, self.caption, self.more, None,
-                         self.clear_link, spacing=8, margins=(14, 8, 8, 8)), "selbar")
+        self.actionbar = boxed(row(self.sel_label, 10, self.set_place, self.set_date, self.caption, self.more, None,
+                                   self.clear_link, spacing=8, margins=(14, 8, 8, 8)), "selbar")
+        self.hint = label("", "muted")
+        self.hintbar = boxed(row(self.hint, None, margins=(14, 8, 8, 8)), "selhint")
+        bar = QStackedWidget()
+        bar.addWidget(self.hintbar)
+        bar.addWidget(self.actionbar)
+        return bar
 
     # ------------------------------------------------------------------ state
     def show_snapshot(self, snap: Snapshot | None) -> None:
@@ -277,6 +292,24 @@ class PhotosPanel(QFrame):
             named = {g.text for g in (*snap.places.found, *snap.places.yours) if g.photos}
             self.count_label.setText(f"{count_text(len(photos))} in {count_text(len(named), 'place')}")
         self._show_selection()
+        self._fit()
+
+    def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._fit()
+
+    def _fit(self) -> None:
+        """Shows icons alone, named in their tooltips, where the panel is too narrow for the words."""
+        m = self.layout().contentsMargins()
+        room = self.width() - m.left() - m.right()
+        beside = [w for w in (self.device, self.count_label, self.show_all) if not w.isHidden()]
+        self.views.set_compact(self.views.wide_width() + sum(12 + w.sizeHint().width() for w in beside) > room)
+        if self.set_place.text():
+            self._bar_wide = self.actionbar.sizeHint().width()
+        narrow = self._bar_wide > room
+        for b, words in self._bar_words.items():
+            b.setText("" if narrow else words)
+            b.setToolTip(words if narrow else "")
 
     def canvas(self) -> PhotoCanvas | None:
         return {GRID: self.grid, TIMELINE: self.timeline, PLACES: self.places.canvas}.get(self.stack.currentIndex())
@@ -302,7 +335,9 @@ class PhotosPanel(QFrame):
         else:
             text = f"{len(photos):,} selected" if photos else ""
         self.sel_label.setText(text)
-        self.selbar.setVisible(bool(text) and not self.running)
+        self.hint.setText(SELECT_HINTS[self.stack.currentIndex()])
+        self.selbar.setCurrentWidget(self.actionbar if text else self.hintbar)
+        self.selbar.setVisible(not self.running)
 
     def clear_selection(self) -> None:
         if (canvas := self.canvas()) is not None:

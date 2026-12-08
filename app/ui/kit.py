@@ -222,8 +222,27 @@ class Segmented(QFrame):
             lay.addWidget(b)
         self.setLayout(lay)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._compact = False
+        self._wide = 0  # the width with words, measured while they show
         self.set_index(checked)
         self.group.idClicked.connect(self._picked)
+
+    def wide_width(self) -> int:
+        """The width with every option's words showing."""
+        return self._wide if self._compact else self.sizeHint().width()
+
+    def set_compact(self, on: bool) -> None:
+        """Shows the icons alone, each option named in its tooltip, where the words do not fit."""
+        if on == self._compact:
+            return
+        if on:
+            self._wide = self.sizeHint().width()
+        self._compact = on
+        style = Qt.ToolButtonStyle.ToolButtonIconOnly if on else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        for b in self.group.buttons():
+            if self._icons[self.group.id(b)]:
+                b.setToolButtonStyle(style)
+                b.setToolTip(b.text() if on else "")
 
     def index(self) -> int:
         return self.group.checkedId()

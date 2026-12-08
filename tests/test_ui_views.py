@@ -70,7 +70,7 @@ def test_set_place_on_selection(loaded, root):
     panel = loaded.photos
     near, plain = root / "trip/day2/near.jpg", root / "home/plain.png"
     panel.grid.select([near, plain])
-    assert panel.sel_label.text() == "2 selected" and not panel.selbar.isHidden()
+    assert panel.sel_label.text() == "2 selected" and panel.selbar.currentWidget() is panel.actionbar
     asked = answers(panel, "place_answer", ("set", "  Old   Goa "))
     after(loaded, panel.ask_place)
     assert asked == [("Set place for 2 photos", "It goes on the stamp of the 2 selected photos.", False)]
@@ -79,6 +79,20 @@ def test_set_place_on_selection(loaded, root):
     assert "Old Goa" in [g.text for g in loaded.snap.places.yours]
     panel.set_running(True)
     assert panel.selbar.isHidden()
+
+
+def test_selection_bar_keeps_its_place_when_nothing_is_selected(loaded, root):
+    loaded.show()
+    panel = loaded.photos
+    panel.grid.select([root / "home/plain.png"])
+    height = panel.selbar.height()
+    top = panel.stack.geometry().top()
+    panel.clear_selection()
+    assert panel.selbar.isVisible() and panel.selbar.currentWidget() is panel.hintbar
+    assert "Shift-click" in panel.hint.text()
+    assert (panel.selbar.height(), panel.stack.geometry().top()) == (height, top)
+    panel.show_view(FOLDERS)
+    assert "folder" in panel.hint.text()
 
 
 def test_set_place_dialog_lists_yours_apart_from_found(qapp, tmp_path):
@@ -262,3 +276,18 @@ def test_bottom_links_open_views(loaded):
     assert panel.stack.currentIndex() == TIMELINE
     panel.show_view(GRID)
     assert panel.views.index() == GRID
+
+
+def test_narrow_window_shows_icons_named_in_tooltips(loaded, root):
+    loaded.show()
+    panel = loaded.photos
+    panel.show_view(TIMELINE)
+    panel.timeline.select([root / "home/plain.png"])
+    seg = panel.views.group.button(TIMELINE)
+    loaded.resize(1180, 700)
+    wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly)
+    assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("Timeline", "", "Set place…")
+    assert panel.actionbar.sizeHint().width() <= panel.selbar.width()
+    loaded.resize(1440, 900)
+    wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("", "Set place…", "")

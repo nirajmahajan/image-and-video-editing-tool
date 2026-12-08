@@ -69,6 +69,14 @@ def test_folder_rows_counts_and_set_by():
     assert (misc.places, misc.without_place, top.without_place) == ((), 1, 1)
 
 
+def test_folder_with_some_photos_unplaced_does_not_read_as_placed():
+    photos = [info("Diwali/Day 1/a.jpg", "2024-11-01T10:00", "Pune, Maharashtra"),
+              info("Diwali/Day 2/b.jpg", "2024-11-03T10:00")]
+    (diwali,) = folder_rows(photos, [ROOT / "Diwali"], FieldOverrides(), "8 Aug 2024")
+    assert (diwali.place_label, diwali.set_by, diwali.without_place) == ("Pune, Maharashtra + 1 more", "GPS", 1)
+    assert [k.place_label for k in diwali.children] == ["Pune, Maharashtra", "No place"]
+
+
 def test_place_groups_sections():
     photos = [info("a.jpg", "2024-11-01T10:00", "Pune, Maharashtra"),
               info("b.jpg", "2024-11-01T11:00", "Pune, Maharashtra", PlaceSource.BORROWED),
