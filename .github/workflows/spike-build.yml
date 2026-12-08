@@ -1,0 +1,112 @@
+name: spike-build
+
+on:
+  push:
+    branches: [spike/phase0-ci]
+  workflow_dispatch:
+
+env:
+  JPEGLI_SHA: c7d342c25d3587ac0110c915989ad94f414b6c8d
+  FSSIMU2_SHA: 9883fc89c5bd2c647abe788fa29e44247d9f69d3
+  EXIFTOOL_ZIP: exiftool-13.66_64
+  EXIFTOOL_SHA256: b9c8cefa6884698f645bca9f676596c9f06840b25261f43f32dd2b823856788c
+  PIXEL_DNG_URL: https://raw.pixls.us/getfile.php/6168/nice/Google%20-%20Pixel%207%20Pro%20-%2016bit%20%284:3%29.dng
+  PIXEL_DNG_SHA256: 6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6
+  MAC_AUTO_SHA256: 5bf0d356657e213fad94f3d98b064f20a38a28cbbfd50060f50241a1be0d7807
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Python packages
+        run: >
+          python -m pip install --disable-pip-version-check
+          pillow==13.0.0 pillow-heif==1.9.0 rawpy==0.28.0 numpy==2.5.5
+          pyside6==6.12.1 pyinstaller==6.22.3 ziglang==0.17.1 ninja==1.13.2
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Build jpegliwrap.dll
+        shell: pwsh
+        run: |
+          git clone -q https://github.com/google/jpegli $env:RUNNER_TEMP/jpegli
+          git -C $env:RUNNER_TEMP/jpegli checkout -q $env:JPEGLI_SHA
+          git -C $env:RUNNER_TEMP/jpegli submodule update --init --depth 1 third_party/highway third_party/libjpeg-turbo
+          cmake -S spike/native -B $env:RUNNER_TEMP/build-win -G Ninja `
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release `
+            -DJPEGLI_SRC="$env:RUNNER_TEMP/jpegli"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $env:RUNNER_TEMP/build-win --target jpegliwrap
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force spike/smoke/libs | Out-Null
+          Copy-Item $env:RUNNER_TEMP/build-win/jpegliwrap.dll spike/smoke/libs/
+          dumpbin /nologo /dependents spike/smoke/libs/jpegliwrap.dll
+
+      - name: Build ssimu2.dll
+        run: |
+          git clone -q https://github.com/gianni-rosato/fssimu2 "$RUNNER_TEMP/fssimu2"
+          git -C "$RUNNER_TEMP/fssimu2" checkout -q "$FSSIMU2_SHA"
+          mkdir -p "$RUNNER_TEMP/fssimu2/out"
+          (cd "$RUNNER_TEMP/fssimu2" && python -m ziglang build-lib -dynamic -O ReleaseFast -target x86_64-windows-gnu -mcpu=x86_64_v2 -femit-bin=out/ssimu2.dll src/c_abi.zig -lc)
+          cp "$RUNNER_TEMP/fssimu2/out/ssimu2.dll" spike/smoke/libs/
+          dumpbin //nologo //dependents spike/smoke/libs/ssimu2.dll
+
+      - name: ExifTool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/et.zip" "https://sourceforge.net/projects/exiftool/files/$EXIFTOOL_ZIP.zip/download"
+          echo "$EXIFTOOL_SHA256  $RUNNER_TEMP/et.zip" | sha256sum -c
+          python -m zipfile -e "$RUNNER_TEMP/et.zip" "$RUNNER_TEMP/et"
+          mkdir -p spike/smoke/tools/exiftool
+          mv "$RUNNER_TEMP/et/$EXIFTOOL_ZIP/exiftool(-k).exe" spike/smoke/tools/exiftool/exiftool.exe
+          mv "$RUNNER_TEMP/et/$EXIFTOOL_ZIP/exiftool_files" spike/smoke/tools/exiftool/
+
+      - name: Pixel raw fixture
+        run: |
+          curl -fsSL -o spike/smoke/fixtures/pixel.dng "$PIXEL_DNG_URL"
+          echo "$PIXEL_DNG_SHA256  spike/smoke/fixtures/pixel.dng" | sha256sum -c
+
+      - name: PyInstaller
+        working-directory: spike/smoke
+        shell: pwsh
+        run: >
+          pyinstaller --noconfirm --onedir --name PhotoSpike
+          --add-binary "libs/jpegliwrap.dll;libs" --add-binary "libs/ssimu2.dll;libs"
+          --add-data "tools/exiftool;tools/exiftool" app.py
+
+      - name: Selftest
+        working-directory: spike/smoke
+        run: |
+          du -sh dist/PhotoSpike
+          start=$(date +%s)
+          ./dist/PhotoSpike/PhotoSpike.exe --heic fixtures/portrait_o6.heic --raw fixtures/pixel.dng --selftest | tee selftest.json
+          echo "selftest wall time: $(( $(date +%s) - start )) s"
+          python - <<'EOF'
+          import json, os
+          r = json.load(open("selftest.json"))
+          assert r["exiftool"] == "13.66", r
+          assert r["heic"] == "Pillow 800x1200", r
+          assert r["raw"].startswith("LibRaw "), r
+          assert "auto" in r and r["auto"]["worst"] >= 90, r
+          same = r["auto"]["sha256"] == os.environ["MAC_AUTO_SHA256"]
+          print("auto output identical to macOS arm64 build:", same)
+          EOF
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: PhotoSpike-windows
+          path: |
+            spike/smoke/dist/PhotoSpike
+            spike/smoke/selftest.json
+            spike/smoke/fixtures/selftest_window.png
+          retention-days: 7
