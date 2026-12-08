@@ -134,3 +134,27 @@ Grid: `1.04**k` for k = −30…28, rounded to 6 decimals: 59 distances from 0.3
 - macOS keeps freed memory resident: each worker holds about 280 MB whatever the photo, then up to 35 B/px for a developed 16-bit raw and about 14 B/px for an 8-bit photo. Windows returns freed memory: 45 MB, then up to 22 B/px.
 - Scheduler estimate per OS: 120 MB + 25 B/px on Windows, 320 MB + 40 B/px elsewhere. CI fails when a sample exceeds it.
 - A 108 MP photo needs 1.5 GB on Windows, so it fits a 4 GB PC running it alone.
+
+## Phase 2 exit check
+
+Run 2026-12-09 on the Mac: `python -m app.ui.app Family Metadata Raws` (51 photos: two family trips, the metadata fixtures and nine raws), driven through computer use.
+
+| Step | Result |
+|---|---|
+| Click IMG_2100, then click IMG_2106 | 7 selected, both ends included |
+| Set place on them: typed "Mahabaleshwar, Ma" | One town offered, "Mahabaleshwar, Maharashtra"; the 7 photos read "You set it" |
+| App killed, then relaunched | The place was still set |
+| Folders view | Day 1 reads "Mahabaleshwar, Maharashtra + 1 more", set by "Several" |
+| Places view | "Added by you" has it on 7 photos; "Found in the photos" has it on the 2 photos without GPS that borrowed it |
+| Frame set to Mat, then Start | 51 processed, 1 file copied, 212 MB to 80 MB, 31 s. Three notes: two gain maps dropped, one DNG decoder warning |
+| Outputs, read with `exiftool -a` | IMG_2100: `IPTC:City` and `XMP-photoshop:City` hold the place; GPS, `DateTimeOriginal`, Make and Model kept; 384×512 became 408×536 with the mat. IMG_2111 (no GPS) carries the borrowed place. The stamp reads "© RVM / Mahabaleshwar, Maharashtra / 2 Nov 2024". |
+
+**Fixed during the check:**
+- Photos that borrowed a place lost it when their GPS neighbour was given a place by the user. Such a photo now still lends, and lends the place it shows, so the borrower matches the photos around it.
+- Overrides were saved only when the app closed cleanly, so a crash or power cut lost every place set since launch. The session now saves after each change.
+- The view switch and the date dialog's tabs ignored a press that checked the button without a click (a screen reader's press). They now follow the button's checked state.
+- The Set place dialog kept its height when the list shrank, and spread the gap between its title, intro and box. It now follows the list, with its top kept still.
+- Town search found nothing once a comma was typed ("Pune, Ma"). Text after the comma now narrows by region and country, and one keystroke's search reads at most 2,000 rows (36 ms for the worst case on this Mac, against 314 ms before).
+- A place every photo of which was guessed read "From GPS · 2 guessed". It now reads "Guessed from a nearby photo".
+
+**Not driven through computer use:** picking a row in a list or tree, the time-shift spin boxes, and accepting a guess. Background clicks reach Qt item views as accessibility presses, which do not select a row, and full-screen control needs approval while Niraj is away. The view tests cover these paths (`test_set_place_dialog_*`, `test_folder_set_place_and_inheritance`, `test_set_date_typed_and_shift`, the Places tests).

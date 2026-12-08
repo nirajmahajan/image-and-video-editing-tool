@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import multiprocessing
 import sys
+import threading
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
 from app.core.exiftool import ExifTool
+from app.core.place_index import PlaceIndex
 from app.core.thumbs import ThumbCache
 from app.tools import app_data_dir
 from app.ui.theme import APP_TITLE, QSS
@@ -29,13 +32,18 @@ def main() -> int:
     worker = SessionWorker(lambda: Session(et, app_dir, load_prefs(app_dir)))
     thumbs = ThumbLoader(ThumbCache(app_dir / "thumbs"))
     previews = PreviewWorker()
-    window = MainWindow(worker, thumbs, previews, BatchWorker())
+    towns = PlaceIndex(app_dir / "places.sqlite")
+    threading.Thread(target=towns.build, name="place index", daemon=True).start()  # once per database version
+    window = MainWindow(worker, thumbs, previews, BatchWorker(), towns)
     room = app.primaryScreen().availableGeometry()
     if room.width() < START_SIZE[0] or room.height() < START_SIZE[1]:
         window.showMaximized()
     else:
         window.resize(*START_SIZE)
         window.show()
+    # Folders or photos dropped on the app's icon, or opened with it, arrive as arguments.
+    if named := [Path(a) for a in app.arguments()[1:] if Path(a).exists()]:
+        window.add_inputs(named)
     try:
         return app.exec()
     finally:

@@ -94,6 +94,15 @@ def test_place_groups_sections():
     assert groups.none == (ROOT / "g.jpg",)
 
 
+def test_a_place_every_photo_guessed_says_so():
+    photos = [info("a.jpg", "2024-11-01T10:00", "Mahabaleshwar, Maharashtra", PlaceSource.BORROWED)]
+    (group,) = place_groups(photos, FieldOverrides(), []).found
+    assert (group.note, group.guessed) == ("Guessed from a nearby photo", (ROOT / "a.jpg",))
+    from app.ui.places import describe
+
+    assert describe(group, 0) == "1 photo · Guessed from a nearby photo."
+
+
 def test_unused_saved_places_listed_last_with_no_photos():
     photos = [info("a.jpg", "2024-11-01T10:00", "Goa", PlaceSource.PHOTO)]
     groups = place_groups(photos, FieldOverrides(), ["Sinhagad Fort", "goa", "Home"])

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QPushButton, QScrollArea, QSizePolicy,
@@ -191,13 +191,38 @@ def section(title: str) -> QLabel:
     return label(title.upper(), "section")
 
 
-def scroll(w: QWidget) -> QScrollArea:
-    area = QScrollArea()
+def scroll(w: QWidget, area: QScrollArea | None = None) -> QScrollArea:
+    area = area or QScrollArea()
     area.setWidgetResizable(True)
     area.setWidget(w)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
     return area
+
+
+class FitScroll(QScrollArea):
+    """As tall as its contents until the room runs out, then it scrolls.
+
+    QScrollArea keeps the first size its contents asked for, so a list that grows would scroll inside its old height.
+    """
+
+    SMALLEST = 60
+
+    def __init__(self, w: QWidget) -> None:
+        super().__init__()
+        scroll(w, self)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        frame = 2 * self.frameWidth()
+        return self.widget().sizeHint() + QSize(frame, frame)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802
+        return QSize(super().minimumSizeHint().width(), min(self.sizeHint().height(), self.SMALLEST))
+
+    def eventFilter(self, obj: QObject, e: QEvent) -> bool:  # noqa: N802
+        if obj is self.widget() and e.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(obj, e)
 
 
 class Segmented(QFrame):
@@ -224,8 +249,10 @@ class Segmented(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._compact = False
         self._wide = 0  # the width with words, measured while they show
+        self._setting = False
         self.set_index(checked)
-        self.group.idClicked.connect(self._picked)
+        # Toggled, not clicked: a screen reader's press checks the button without a click.
+        self.group.idToggled.connect(lambda i, on: on and not self._setting and self._picked(i))
 
     def wide_width(self) -> int:
         """The width with every option's words showing."""
@@ -248,7 +275,9 @@ class Segmented(QFrame):
         return self.group.checkedId()
 
     def set_index(self, i: int) -> None:
+        self._setting = True
         self.group.button(i).setChecked(True)
+        self._setting = False
         self._recolour()
 
     def _picked(self, i: int) -> None:

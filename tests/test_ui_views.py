@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 
 from app.core.dates import CaptureDate
 from app.core.places import PlaceSource
-from app.ui.dialogs import SetDateDialog, SetPlaceDialog
+from app.ui.dialogs import SetDateDialog, SetPlaceDialog, TextDialog
 from app.ui.places import NO_PLACE
 from app.ui.views import ALL_DEVICES, FOLDERS, GRID, PLACES, TIMELINE
 from app.workspace.groups import PlaceGroup, PlaceGroups
@@ -52,7 +52,7 @@ def place(window, name: str) -> tuple[str, PlaceSource] | None:
 def answers(panel, hook: str, *replies):
     """Replaces one of the panel's dialogs with canned replies; returns the arguments each call got."""
     asked, queue = [], list(replies)
-    setattr(panel, hook, lambda *args: (asked.append(args), queue.pop(0))[1])
+    setattr(panel, hook, lambda *args, **_options: (asked.append(args), queue.pop(0))[1])
     return asked
 
 
@@ -89,10 +89,28 @@ def test_selection_bar_keeps_its_place_when_nothing_is_selected(loaded, root):
     top = panel.stack.geometry().top()
     panel.clear_selection()
     assert panel.selbar.isVisible() and panel.selbar.currentWidget() is panel.hintbar
-    assert "Shift-click" in panel.hint.text()
+    assert "then another" in panel.hint.text()
     assert (panel.selbar.height(), panel.stack.geometry().top()) == (height, top)
     panel.show_view(FOLDERS)
     assert "folder" in panel.hint.text()
+
+
+def test_a_long_folder_name_is_shortened_to_fit_the_bar(window, tmp_path, fixtures_dir):
+    name = "Christmas 2024 at Aaji's house in Pune, with everyone from Nashik and Mumbai"
+    root = tree(tmp_path, fixtures_dir, {f"{name}/a.jpg": "formats/small.jpg"})
+    window.add_inputs([root])
+    wait_until(lambda: settled(window))
+    window.show()
+    window.resize(1180, 700)
+    panel = window.photos
+    panel.show_view(FOLDERS)
+    choose_folder(panel, root / name)
+    assert panel.actionbar.sizeHint().width() <= panel.selbar.width()
+    assert panel.sel_label.toolTip() == f"Folder “{name}” selected" and "…" in panel.sel_label.text()
+    assert (panel.more.text(), panel.more.toolTip()) == ("", "More")
+    window.resize(1440, 900)
+    choose_folder(panel, root)
+    assert panel.sel_label.text() == f"Folder “{root.name}” selected" and panel.sel_label.toolTip() == ""
 
 
 def test_set_place_dialog_lists_yours_apart_from_found(qapp, tmp_path):
@@ -117,6 +135,72 @@ def test_set_place_dialog_lists_yours_apart_from_found(qapp, tmp_path):
     d.entry.setText("   ")
     assert d.value() is None and not d.ok.isEnabled()
     d.reject()
+
+
+def test_set_place_dialog_suggests_towns_it_does_not_list_already(qapp, tmp_path):
+    groups = PlaceGroups(found=(PlaceGroup("Pune, Maharashtra", "found", (tmp_path / "a.jpg",), (), ""),), yours=(),
+                         none=())
+    asked = []
+    towns = {"pu": ["Pune, Maharashtra", "Puri, Odisha"], "lonavala": ["Lonavla, Maharashtra"]}
+    d = SetPlaceDialog(None, "Set place", "intro", groups, False,
+                       lambda text: asked.append(text) or towns.get(text, []))
+    d.entry.setText("pu")
+    assert [i.data(ROLE) for i in d._visible_places()] == ["Pune, Maharashtra", "Puri, Odisha"]
+    d.entry.setText("lonavala")  # a town found by another of its names is offered though the text differs
+    assert [i.data(ROLE) for i in d._visible_places()] == ["Lonavla, Maharashtra"] and asked[-1] == "lonavala"
+    QTest.keyClick(d.entry, Qt.Key.Key_Down)
+    assert d.value() == ("set", "Lonavla, Maharashtra")
+    d.entry.setText("zzz")
+    assert d.choices.isHidden() and d.value() == ("set", "zzz")
+    d.reject()
+
+
+def test_set_place_dialog_shrinks_with_its_list_and_keeps_the_box_where_it_was(qapp, tmp_path):
+    found = tuple(PlaceGroup(f"Town {i}", "found", (tmp_path / "a.jpg",), (), "") for i in range(5))
+    d = SetPlaceDialog(None, "Set place", "intro", PlaceGroups(found=found, yours=(), none=()), False)
+    d.show()
+    qapp.processEvents()
+    tall, box = d.height(), d.entry.mapTo(d, d.entry.rect().topLeft()).y()
+    d.entry.setText("Town 3")
+    for _ in range(2):  # the list's new height reaches the panel, then the dialog
+        qapp.processEvents()
+    assert d.height() == tall - 4 * 35 and d.entry.mapTo(d, d.entry.rect().topLeft()).y() == box
+    d.reject()
+
+
+def test_add_a_place_offers_towns_under_the_box(qapp):
+    d = TextDialog(None, "Add a place", "intro", "", "Add place", suggest=lambda text: ["Lonavla, Maharashtra"])
+    d.show()
+    QTest.keyClicks(d.entry, "lona")
+    popup = d.entry.completer().popup()
+    assert popup.isVisible() and popup.model().index(0, 0).data() == "Lonavla, Maharashtra"
+    d.reject()
+
+
+def test_home_country_is_the_chosen_one_else_where_most_photos_are(loaded):
+    from app.workspace.groups import home_country
+
+    photos = loaded.snap.photos
+    assert home_country(photos, "FR") == "FR"
+    assert home_country(photos, None) == "IN"  # pune.jpg's GPS place
+    assert home_country((), None) is None
+
+
+def test_a_place_set_is_on_disk_before_the_app_closes(loaded, root, tmp_path):
+    from app.core.places import OverrideStore
+
+    after(loaded, lambda: loaded.worker.submit(lambda s: s.set_value("place", "folder", "Grandma's house",
+                                                                       folder=root / "home")))
+    stored = OverrideStore(tmp_path / "app").load(root)  # what a restart after a crash or power cut would see
+    assert stored["place"].folder == {(root / "home").resolve(): "Grandma's house"}
+
+
+def test_a_view_checked_without_a_click_still_shows(loaded):
+    panel = loaded.photos
+    panel.views.group.button(FOLDERS).setChecked(True)  # what a screen reader's press does
+    assert panel.stack.currentIndex() == FOLDERS
+    panel.views.set_index(GRID)  # the app's own change says nothing back
+    assert panel.stack.currentIndex() == FOLDERS
 
 
 def test_use_gps_instead_shown_only_when_overridden(loaded, root):

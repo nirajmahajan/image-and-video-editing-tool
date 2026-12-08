@@ -105,6 +105,10 @@ class SessionWorker(QObject):
             last = self._waiting == 0
         if last and self._session is not None and not self._closing.is_set():
             try:
+                self._session.save()  # what the user set outlasts a crash or a power cut
+            except OSError:
+                log.exception("Saving the session failed")
+            try:
                 self.snapshot.emit(self._session.snapshot(), self._ran)
             except Exception as e:
                 log.exception("Snapshot failed")

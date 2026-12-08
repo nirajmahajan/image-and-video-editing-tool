@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent
+from PySide6.QtGui import QColor, QCursor, QImage, QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from app.ui.canvas import PhotoCanvas, Section, paths_from_mime, photos_mime
@@ -48,6 +48,89 @@ def mouse(c: PhotoCanvas, kind: QEvent.Type, pos: QPoint, mods=NONE) -> None:
 def click(c: PhotoCanvas, pos: QPoint, mods=NONE) -> None:
     mouse(c, QEvent.Type.MouseButtonPress, pos, mods)
     mouse(c, QEvent.Type.MouseButtonRelease, pos, mods)
+
+
+def point(c: PhotoCanvas, pos: QPoint) -> None:
+    """Moves the pointer with no button held."""
+    QApplication.sendEvent(c.viewport(), QMouseEvent(QEvent.Type.MouseMove, QPointF(pos),
+                                                     QPointF(c.viewport().mapToGlobal(pos)), Qt.MouseButton.NoButton,
+                                                     Qt.MouseButton.NoButton, NONE))
+
+
+def leave(c: PhotoCanvas, to: QPoint) -> None:
+    """The pointer leaves the photos for `to`, in the canvas's own coordinates."""
+    QCursor.setPos(c.mapToGlobal(to))
+    QApplication.sendEvent(c.viewport(), QEvent(QEvent.Type.Leave))
+
+
+def test_click_then_point_shows_the_run_and_a_second_click_takes_it(make):
+    ps = photos(30)
+    c = make([Section("", "", ps)])
+    click(c, at(c, ps[3]))
+    point(c, at(c, ps[12]))
+    assert c.selected() == [ps[3]] and c.run_size() == 10
+    ratio = c.viewport().devicePixelRatioF()
+    count = c.cell_rect(ps[12]).topRight() + QPoint(-11, 19)  # the count's pill, on the photo pointed at
+    image = c.viewport().grab().toImage()
+    assert close_to(image.pixelColor(round(count.x() * ratio), round(count.y() * ratio)), ACCENT, 10)
+    point(c, at(c, ps[1]))  # backwards as well
+    assert c.run_size() == 3
+    gap = c.cell_rect(ps[1]).topRight() + QPoint(c.GAP // 2, 20)
+    point(c, gap)
+    assert c.run_size() == 3  # between photos the run stays
+    click(c, at(c, ps[1]))
+    assert c.selected() == list(ps[1:4]) and c.current() == ps[1] and c.run_size() == 0
+    point(c, at(c, ps[9]))
+    assert c.run_size() == 0  # the run was taken: pointing shows nothing until the next click
+    click(c, at(c, ps[9]))
+    assert c.selected() == [ps[9]]
+    click(c, at(c, ps[9]))  # a second click on the same photo keeps it alone
+    point(c, at(c, ps[15]))
+    assert c.selected() == [ps[9]] and c.run_size() == 0
+
+
+def test_a_run_follows_the_wheel_and_ends_when_the_pointer_leaves(make):
+    ps = photos(300)
+    c = make([Section("", "", ps)])
+    click(c, at(c, ps[0]))
+    spot = at(c, ps[5])
+    point(c, spot)
+    c.verticalScrollBar().setValue(c.cell_rect(ps[200]).y())
+    under = c._photo_at(spot + QPoint(0, c.verticalScrollBar().value()))
+    assert under is not None and c.run_size() == ps.index(under) + 1
+    leave(c, QPoint(c.width() - 3, 40))  # onto the scroll bar
+    assert c.run_size() == ps.index(under) + 1
+    point(c, at(c, under))
+    leave(c, QPoint(-40, -40))
+    assert c.run_size() == 0
+    click(c, at(c, under))
+    assert c.selected() == [under]
+
+
+def test_ctrl_shift_circle_and_escape_end_a_run(make):
+    ps = photos(20)
+    c = make([Section("", "", ps)])
+    for end in (lambda: click(c, at(c, ps[8]), CTRL), lambda: click(c, circle(c, ps[8])),
+                lambda: c.clear_selection()):
+        click(c, at(c, ps[2]))
+        point(c, at(c, ps[6]))
+        end()
+        assert c.run_size() == 0
+        point(c, at(c, ps[10]))
+        assert c.run_size() == 0
+
+
+def test_dragging_from_the_last_click_carries_the_run(make, monkeypatch):
+    ps = photos(12)
+    c = make([Section("", "", ps)])
+    dragged = []
+    monkeypatch.setattr(c, "start_drag", dragged.append)
+    click(c, at(c, ps[2]))
+    point(c, at(c, ps[5]))
+    mouse(c, QEvent.Type.MouseButtonPress, at(c, ps[5]))
+    mouse(c, QEvent.Type.MouseMove, at(c, ps[5]) + QPoint(30, 30))
+    mouse(c, QEvent.Type.MouseButtonRelease, at(c, ps[5]) + QPoint(30, 30))
+    assert dragged == [list(ps[2:6])] and c.run_size() == 0
 
 
 def test_click_ctrl_shift_selection(make):

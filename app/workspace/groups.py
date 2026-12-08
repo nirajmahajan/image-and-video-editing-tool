@@ -118,6 +118,17 @@ class FolderRow:
     without_place: int
 
 
+def home_country(photos: Iterable[PhotoInfo], chosen: str | None) -> str | None:
+    """The home country chosen in the settings, else the one most of the photos' places are in."""
+    if chosen:
+        return chosen
+    counts: dict[str, int] = defaultdict(int)
+    for p in photos:
+        if p.place and p.place.country_code:
+            counts[p.place.country_code] += 1
+    return max(counts, key=counts.__getitem__) if counts else None
+
+
 def places_used(photos: Iterable[PhotoInfo]) -> tuple[tuple[str, int], ...]:
     """Each place the photos' stamps will show, with its photo count, most used first."""
     counts: dict[str, int] = {}
@@ -232,6 +243,8 @@ def place_groups(photos: Sequence[PhotoInfo], places: FieldOverrides, saved: Seq
 
 def _found_note(members: list[PhotoInfo]) -> str:
     sources = {p.place.source for p in members}  # type: ignore[union-attr]
+    if sources == {PlaceSource.BORROWED}:
+        return "Guessed from a nearby photo"
     return "Saved in the photos" if sources == {PlaceSource.FILE} else "From GPS"
 
 

@@ -303,6 +303,8 @@ def resolve_places(
         chosen = resolve_override(overrides["place"], path, digest)
         if chosen:
             places[path] = Place(text=chosen[0], source=chosen[1])
+            if p.gps and date:  # it lends the place it shows, so a borrower matches the photos around it
+                from_gps.append((_naive(date), places[path]))
             continue
         place = file_place(p)
         if place is None and p.gps:

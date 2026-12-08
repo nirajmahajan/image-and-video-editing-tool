@@ -7,9 +7,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QAbstractScrollArea, QFileDialog, QFrame, QLabel, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFileDialog, QFrame, QLabel, QToolButton, QVBoxLayout, QWidget
 
-from app.ui.kit import boxed, button, clear, column, icon_label, label, row, scroll, section
+from app.ui.kit import FitScroll, boxed, button, clear, column, icon_label, label, row, section
 from app.ui.theme import ACCENT, FAINT, OK, icon
 from app.workspace.groups import SourceGroup
 
@@ -51,8 +51,7 @@ class SourcesPanel(QFrame):
         self._items.setSpacing(8)
         holder = QWidget()
         holder.setLayout(self._items)
-        self._list = scroll(holder)
-        self._list.setSizeAdjustPolicy(QAbstractScrollArea.SizeAdjustPolicy.AdjustToContents)
+        self._list = FitScroll(holder)
         self.empty = label("Nothing added yet.", "muted")
         self.add_folder = button("Add a folder…", "plus")
         self.add_photos = button("Add photos…", "plus")

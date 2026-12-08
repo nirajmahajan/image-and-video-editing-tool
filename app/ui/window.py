@@ -9,6 +9,7 @@ from PySide6.QtCore import QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import QComboBox, QFrame, QLabel, QProgressBar, QStackedWidget, QToolButton, QWidget
 
+from app.core.place_index import PlaceIndex
 from app.core.settings import Settings
 from app.jobs.pipeline import FileResult
 from app.jobs.plan import Batch
@@ -48,7 +49,7 @@ class MainWindow(QWidget):
     planned = Signal(object, object)  # Batch, Settings: sent from the session thread
 
     def __init__(self, worker: SessionWorker, thumbs: ThumbLoader, previews: PreviewWorker,
-                 batches: BatchWorker) -> None:
+                 batches: BatchWorker, towns: PlaceIndex | None = None) -> None:
         super().__init__()
         self.worker, self.thumbs, self.previews, self.batches = worker, thumbs, previews, batches
         self.snap: Snapshot | None = None
@@ -68,9 +69,9 @@ class MainWindow(QWidget):
         self.sources = SourcesPanel()
         self.centre = QStackedWidget()
         self.centre.addWidget(self._drop_zone())
-        self.photos = PhotosPanel(worker, thumbs)
+        self.photos = PhotosPanel(worker, thumbs, towns)
         self.centre.addWidget(self.photos)
-        self.settings = SettingsPanel(previews)
+        self.settings = SettingsPanel(previews, towns)
         body = row(self.sources, self.centre, self.settings, spacing=14, margins=(14, 14, 14, 14))
         body.setStretch(1, 1)
         self.setLayout(column(self._top_bar(), body, self._bottom_bar(), spacing=0))

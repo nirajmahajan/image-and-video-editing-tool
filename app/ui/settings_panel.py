@@ -20,8 +20,9 @@ from app.core.dates import MONTHS, CaptureDate
 from app.core.encode import GRID, ONE
 from app.core.places import PlaceSource
 from app.core.layout import DEFAULT_THICKNESS_PCT
+from app.core.place_index import PlaceIndex
 from app.core.settings import DATE_FORMATS, RGB, Corner, FrameStyle, Mode, Resize, Settings
-from app.ui.dialogs import EditLinesDialog, PlaceChoice, SetPlaceDialog
+from app.ui.dialogs import EditLinesDialog, PlaceChoice, SetPlaceDialog, town_suggester
 from app.ui.kit import (
     FlowLayout, Segmented, clear, column, combo, icon_label, label, link, removable_chip, row, scroll, section,
 )
@@ -214,11 +215,12 @@ class SettingsPanel(QFrame):
     place_wanted = Signal(object)  # Path of the previewed photo
     date_wanted = Signal(object)
 
-    def __init__(self, previews: PreviewWorker) -> None:
+    def __init__(self, previews: PreviewWorker, towns: PlaceIndex | None = None) -> None:
         super().__init__()
         self.setObjectName("panel")
         self.setFixedWidth(PANEL_WIDTH)
         self.previews = previews
+        self.towns = towns
         self.snap: Snapshot | None = None
         self.info: PhotoInfo | None = None
         self._chosen: Path | None = None
@@ -478,8 +480,8 @@ class SettingsPanel(QFrame):
                 for text, n in used[:AUTO_SHOWN]]
         if len(used) > AUTO_SHOWN:
             rest = sum(n for _, n in used[AUTO_SHOWN:])
-            rows.append(f"<tr><td>{len(used) - AUTO_SHOWN} more places</td><td align='right'>{count_text(rest)}</td>"
-                        "</tr>")
+            rows.append(f"<tr><td>{count_text(len(used) - AUTO_SHOWN, 'more place')}</td><td align='right'>"
+                        f"{count_text(rest)}</td></tr>")
         if none:
             rows.append(f"<tr><td style='color:{WARN}'>No place</td><td align='right' style='color:{WARN}'>"
                         f"{count_text(none)}</td></tr>")
@@ -614,7 +616,8 @@ class SettingsPanel(QFrame):
     def place_answer(self) -> PlaceChoice | None:
         assert self.snap is not None
         return SetPlaceDialog(self, "Place for all photos", "Every photo gets this place, unless you gave its "
-                              "folder or the photo its own.", self.snap.places, False).choice()
+                              "folder or the photo its own.", self.snap.places, False,
+                              town_suggester(self.towns, self.snap)).choice()
 
     def _edit_lines(self) -> None:
         if self.snap is None:

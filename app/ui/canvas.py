@@ -11,7 +11,7 @@ from typing import Literal
 
 from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QColor, QDrag, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPainterPath,
+    QColor, QCursor, QDrag, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPainterPath,
     QPaintEvent, QPen, QPixmap, QResizeEvent, QShowEvent,
 )
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QRubberBand
@@ -83,6 +83,8 @@ class _Press:
 
 
 class PhotoCanvas(QAbstractScrollArea):
+    """A click on a photo starts a run: pointing at another photo shows the run between them, a click takes it."""
+
     selection_changed = Signal(list)  # list[Path], in display order
     current_changed = Signal(object)  # Path
     thumbs_wanted = Signal(list)  # list[Path], nearest first
@@ -104,12 +106,17 @@ class PhotoCanvas(QAbstractScrollArea):
         self._placed: list[_Placed] = []
         self._bottoms: list[int] = []
         self._order: list[Path] = []
+        self._index: dict[Path, int] = {}  # photo -> place in display order
         self._where: dict[Path, tuple[int, int]] = {}  # photo -> (section, index in it)
         self._min_cell = 144
         self._columns, self._cell = 1, 144
         self._height = 0
         self._selected: set[Path] = set()
         self._anchor: Path | None = None
+        self._run_open = False  # the anchor was clicked: pointing at another photo shows the run to it
+        self._run: tuple[int, int] | None = None  # the run shown, as first and last place in display order
+        self._run_end: Path | None = None  # the photo the run was pointed at, which shows its count
+        self._pointer: QPoint | None = None  # in viewport coordinates, while over the photos
         self._current: Path | None = None
         self._badges: dict[Path, tuple[str, ...]] = {}
         self._states: dict[Path, State] = {}
@@ -128,16 +135,19 @@ class PhotoCanvas(QAbstractScrollArea):
     def set_sections(self, sections: Sequence[Section]) -> None:
         self._sections = list(sections)
         self._order = [p for s in self._sections for p in s.photos]
+        self._index = {p: i for i, p in enumerate(self._order)}
         self._where = {p: (si, i) for si, s in enumerate(self._sections) for i, p in enumerate(s.photos)}
         self._selected &= self._where.keys()
         if self._anchor not in self._where:
             self._anchor = None
+            self._close_run()
         if self._current not in self._where:
             self._current = None
         if self._hover not in self._where:
             self._hover = None
         self._relayout()
         self._request_near()
+        self._follow_pointer()
         self.viewport().update()
 
     def set_badges(self, badges: dict[Path, tuple[str, ...]]) -> None:
@@ -172,13 +182,44 @@ class PhotoCanvas(QAbstractScrollArea):
         return [p for p in self._order if p in self._selected]
 
     def select(self, paths: Iterable[Path]) -> None:
+        self._close_run()
         self._set_selection({p for p in paths if p in self._where})
 
     def clear_selection(self) -> None:
+        self._close_run()
         self._set_selection(set())
 
     def current(self) -> Path | None:
         return self._current
+
+    def run_size(self) -> int:
+        """How many photos a click would take, while a run is shown."""
+        return self._run[1] - self._run[0] + 1 if self._run else 0
+
+    def _open_run(self, photo: Path) -> None:
+        self._anchor, self._run_open = photo, True
+        self._show_run(None)
+
+    def _close_run(self) -> None:
+        self._run_open = False
+        self._show_run(None)
+
+    def _show_run(self, end: Path | None) -> None:
+        """Shows the run from the anchor to `end`; None hides it."""
+        run = None
+        if self._run_open and end is not None and self._anchor is not None and end != self._anchor:
+            first, last = sorted((self._index[self._anchor], self._index[end]))
+            run = first, last
+        if run != self._run:
+            self._run, self._run_end = run, end if run else None
+            self.viewport().update()
+
+    def _follow_pointer(self) -> None:
+        """Points the run at the photo under the pointer; between photos it keeps the run it had."""
+        if self._run_open and self._pointer is not None:
+            photo = self._photo_at(self._pointer + QPoint(0, self._top()))
+            if photo is not None:
+                self._show_run(photo)
 
     def _set_selection(self, chosen: set[Path]) -> None:
         if chosen != self._selected:
@@ -192,7 +233,7 @@ class PhotoCanvas(QAbstractScrollArea):
             self.current_changed.emit(photo)
 
     def _range(self, a: Path, b: Path) -> set[Path]:
-        i, j = sorted((self._order.index(a), self._order.index(b)))
+        i, j = sorted((self._index[a], self._index[b]))
         return set(self._order[i : j + 1])
 
     # ------------------------------------------------------------------ layout
@@ -308,6 +349,7 @@ class PhotoCanvas(QAbstractScrollArea):
 
     def _scrolled(self, _value: int) -> None:
         self._request_near()
+        self._follow_pointer()
         self.viewport().update()
 
     # ------------------------------------------------------------------ events
@@ -342,17 +384,25 @@ class PhotoCanvas(QAbstractScrollArea):
         pos = self._content(e)
         ctrl = bool(e.modifiers() & Qt.KeyboardModifier.ControlModifier)
         shift = bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        photo = self._photo_at(pos)
+        on_circle = photo is not None and self.circle_rect(photo).contains(pos)
+        if self._run_open and self._anchor is not None and photo is not None and not (ctrl or shift or on_circle):
+            self._close_run()  # the click that ends a run takes it; a drag from here carries the run
+            self._set_selection(self._range(self._anchor, photo))
+            self._set_current(photo)
+            self._press = _Press(pos, photo)
+            return None
+        self._close_run()
         if (si := self._link_at(pos)) is not None:
             group = set(self._sections[si].photos)
             self._set_selection(self._selected | group if ctrl else group)
             return None
-        photo = self._photo_at(pos)
         if photo is None:
             self._press = _Press(pos, None, base=set(self._selected) if ctrl else set())
             if not ctrl:
                 self.clear_selection()
             return None
-        if self.circle_rect(photo).contains(pos):
+        if on_circle:
             if shift and self._anchor is not None:
                 self._set_selection(self._selected | self._range(self._anchor, photo))
             else:
@@ -373,7 +423,7 @@ class PhotoCanvas(QAbstractScrollArea):
             deferred = True
         else:
             self._set_selection({photo})
-            self._anchor = photo
+            self._open_run(photo)
         self._set_current(photo)
         self._press = _Press(pos, photo, deferred)
         return None
@@ -387,6 +437,7 @@ class PhotoCanvas(QAbstractScrollArea):
             if (self._content(e) - press.at).manhattanLength() >= QApplication.startDragDistance():
                 self._press = None
                 if press.photo in self._selected:
+                    self._close_run()
                     self.start_drag(self.selected())
             return
         self._drag_to(view)
@@ -428,6 +479,8 @@ class PhotoCanvas(QAbstractScrollArea):
             self._drag_to(press.view)
 
     def _hover_at(self, view: QPoint) -> None:
+        self._pointer = view
+        self._follow_pointer()
         pos = view + QPoint(0, self._top())
         photo = self._photo_at(pos)
         if photo != self._hover:
@@ -441,9 +494,13 @@ class PhotoCanvas(QAbstractScrollArea):
             self.viewport().unsetCursor()
 
     def viewportEvent(self, e: QEvent) -> bool:  # noqa: N802
-        if e.type() == QEvent.Type.Leave and self._hover is not None:
-            old, self._hover = self._hover, None
-            self.viewport().update(self.cell_rect(old).translated(0, -self._top()))
+        if e.type() == QEvent.Type.Leave:
+            self._pointer = None
+            if not self.rect().contains(self.mapFromGlobal(QCursor.pos())):  # the scroll bar keeps the run
+                self._close_run()
+            if self._hover is not None:
+                old, self._hover = self._hover, None
+                self.viewport().update(self.cell_rect(old).translated(0, -self._top()))
         return super().viewportEvent(e)
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:  # noqa: N802
@@ -452,7 +509,7 @@ class PhotoCanvas(QAbstractScrollArea):
         self._band.hide()
         if press is not None and press.deferred and press.photo is not None:
             self._set_selection({press.photo})
-            self._anchor = press.photo
+            self._open_run(press.photo)
 
     def keyPressEvent(self, e: QKeyEvent) -> None:  # noqa: N802
         if e.matches(QKeySequence.StandardKey.SelectAll):
@@ -553,10 +610,22 @@ class PhotoCanvas(QAbstractScrollArea):
             p.setPen(QPen(QColor(ACCENT), 3))
             p.drawRoundedRect(QRectF(img).adjusted(1.5, 1.5, -1.5, -1.5), 8, 8)
             _mark(p, QPoint(img.x() + 8, img.y() + 8), ACCENT, "check")
+        elif self._run is not None and self._run[0] <= self._index[photo] <= self._run[1]:
+            wash = QColor(ACCENT)
+            wash.setAlpha(70)
+            p.fillPath(path, wash)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(ACCENT), 2))
+            p.drawRoundedRect(QRectF(img).adjusted(1, 1, -1, -1), 8, 8)
+            p.setBrush(QColor(PANEL))  # a hollow mark: taken only by the next click
+            p.drawEllipse(QRect(img.x() + 8, img.y() + 8, 22, 22))
+            p.drawPixmap(img.x() + 11, img.y() + 11, icon("check", ACCENT, 16))
         elif photo == self._hover:
             p.setPen(QPen(QColor(PANEL), 2))
             p.setBrush(QColor(0, 0, 0, 70))
             p.drawEllipse(QRect(img.x() + 8, img.y() + 8, 22, 22))
+        if photo == self._run_end:
+            self._paint_count(p, img)
         if state == "done":
             _mark(p, QPoint(img.right() - 30, img.y() + 8), OK, "check")
         elif state == "failed":
@@ -574,6 +643,18 @@ class PhotoCanvas(QAbstractScrollArea):
         p.setPen(QColor(MUTED))
         name = p.fontMetrics().elidedText(photo.name, Qt.TextElideMode.ElideMiddle, cell.width() - 2)
         p.drawText(QRect(cell.x() + 2, img.bottom() + 5, cell.width() - 2, 18), Qt.AlignmentFlag.AlignLeft, name)
+
+    def _paint_count(self, p: QPainter, img: QRect) -> None:
+        """How many photos the run takes, on the photo the pointer is on."""
+        p.setFont(self._font(12, QFont.Weight.DemiBold))
+        text = f"{self.run_size():,} photos"
+        width = p.fontMetrics().horizontalAdvance(text) + 18
+        r = QRect(img.right() - 7 - width, img.y() + 8, width, 22)
+        pill = QPainterPath()
+        pill.addRoundedRect(QRectF(r), 11, 11)
+        p.fillPath(pill, QColor(ACCENT))
+        p.setPen(QColor(PANEL))
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
     def _paint_badges(self, p: QPainter, badges: tuple[str, ...], img: QRect) -> None:
         """Pills along the bottom; a pill that does not fit shows its icon alone."""

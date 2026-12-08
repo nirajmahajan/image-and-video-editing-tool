@@ -119,6 +119,14 @@ def test_borrow_within_two_hours(geo):
     assert found[items[4][0]] is None  # it has GPS of its own, just no named place there
 
 
+def test_a_photo_given_a_place_still_lends_it_to_nearby_photos_without_gps(geo):
+    items = [photo("gps.jpg", gps=(18.5204, 73.8567), minutes=0), photo("near.jpg", minutes=30)]
+    o = empty_overrides()
+    o["place"].photo["hash-gps.jpg"] = "Mahabaleshwar, Maharashtra"
+    near = resolve_places(items, o, geo, None, "IN")[items[1][0]]
+    assert (near.text, near.source) == ("Mahabaleshwar, Maharashtra", PlaceSource.BORROWED)
+
+
 def test_online_used_first_and_rate_limited(geo, tmp_path):
     calls = []
 

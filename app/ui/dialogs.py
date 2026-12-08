@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
-from PySide6.QtCore import QDateTime, QEvent, QObject, QRectF, QSize, Qt
+from PySide6.QtCore import QDateTime, QEvent, QObject, QRectF, QSize, QStringListModel, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QPainter, QPixmap, QTextCharFormat
 from PySide6.QtWidgets import (
-    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout,
-    QWidget,
+    QCalendarWidget, QComboBox, QCompleter, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QGridLayout,
+    QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QStackedWidget, QToolButton,
+    QVBoxLayout, QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate
@@ -19,11 +20,25 @@ from app.ui.kit import (
 )
 from app.ui.sources import count_text, duration_text, size_text
 from app.ui.theme import ACCENT, MUTED, OK, OK_SOFT, TEXT, WARN, WARN_SOFT, icon
-from app.workspace.groups import PlaceGroup, PlaceGroups
+from app.workspace.groups import PlaceGroup, PlaceGroups, home_country
 from app.workspace.lines import FIELD_NAMES, SEPARATORS, Line, Part, template_lines, template_of
+from app.workspace.prefs import same_place
 from app.workspace.run import RunSummary
 
+if TYPE_CHECKING:
+    from app.core.place_index import PlaceIndex
+    from app.workspace.session import Snapshot
+
 PlaceChoice = tuple[Literal["set", "clear"], str]
+Suggest = Callable[[str], list[str]]  # towns whose names start with the text typed so far
+
+
+def town_suggester(towns: PlaceIndex | None, snap: Snapshot) -> Suggest | None:
+    """Towns from the place database, the photos' home country first; None while there is no database."""
+    if towns is None:
+        return None
+    home = home_country(snap.photos, snap.settings.home_country)
+    return lambda text: towns.search(text, home)
 DATE_SHOWN = "d MMM yyyy, H:mm"
 
 
@@ -101,9 +116,10 @@ class Sheet(QDialog):
 
 
 class SetPlaceDialog(Sheet):
-    """Type a new place or pick one: the user's own places first, then the ones found in the photos."""
+    """Type a new place or pick one: the user's own places, the ones found in the photos, then towns named so."""
 
-    def __init__(self, parent: QWidget | None, title: str, intro: str, groups: PlaceGroups, can_clear: bool) -> None:
+    def __init__(self, parent: QWidget | None, title: str, intro: str, groups: PlaceGroups, can_clear: bool,
+                 suggest: Suggest | None = None) -> None:
         super().__init__(parent, title, 460)
         self.entry = QLineEdit()
         self.entry.setPlaceholderText("Type a new place, or pick one below")
@@ -115,6 +131,9 @@ class SetPlaceDialog(Sheet):
         for title_text, places in (("Added by you", groups.yours), ("Found in the photos", groups.found)):
             if places:
                 self._add_section(title_text, places)
+        self._suggest = suggest
+        self._towns_head = self._head("Towns and cities") if suggest else None
+        self._towns: list[QListWidgetItem] = []
         self.clear_link = link("Use the place from GPS instead")
         self.clear_link.setVisible(can_clear)
         self.clear_link.clicked.connect(self._clear)
@@ -124,31 +143,49 @@ class SetPlaceDialog(Sheet):
         self.body.addWidget(self.choices)
         self.body.addWidget(self.clear_link, 0, Qt.AlignmentFlag.AlignLeft)
         self.ok = self.add_buttons("Set place")
+        self.layout().setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # follows the list; the top stays put
         self._cleared = False
         self.entry.textChanged.connect(self._filter)
         self.choices.currentItemChanged.connect(lambda *_: self._update())
         self.choices.itemDoubleClicked.connect(lambda _item: self.accept())
         self._filter("")
 
-    def _add_section(self, title: str, places: tuple[PlaceGroup, ...]) -> None:
+    def _head(self, title: str) -> QListWidgetItem:
         head = QListWidgetItem()
         head.setFlags(Qt.ItemFlag.NoItemFlags)
         head.setSizeHint(QSize(0, 30))
         self.choices.addItem(head)
         self.choices.setItemWidget(head, section(title))
-        items = []
-        for g in places:
-            item = QListWidgetItem()
-            item.setSizeHint(QSize(0, 35))
-            item.setData(Qt.ItemDataRole.UserRole, g.text)
-            self.choices.addItem(item)
-            note = count_text(len(g.photos)) if g.photos else g.note
-            line = QWidget()
-            line.setLayout(row(icon_label("pin", ACCENT if g.photos else MUTED, 16), QLabel(g.text), None,
-                               label(note, "small"), spacing=8, margins=(10, 0, 10, 0)))
-            self.choices.setItemWidget(item, line)
-            items.append(item)
+        return head
+
+    def _item(self, text: str, note: str, used: bool) -> QListWidgetItem:
+        item = QListWidgetItem()
+        item.setSizeHint(QSize(0, 35))
+        item.setData(Qt.ItemDataRole.UserRole, text)
+        self.choices.addItem(item)
+        line = QWidget()
+        line.setLayout(row(icon_label("pin", ACCENT if used else MUTED, 16), QLabel(text), None, label(note, "small"),
+                           spacing=8, margins=(10, 0, 10, 0)))
+        self.choices.setItemWidget(item, line)
+        return item
+
+    def _add_section(self, title: str, places: tuple[PlaceGroup, ...]) -> None:
+        head = self._head(title)
+        items = [self._item(g.text, count_text(len(g.photos)) if g.photos else g.note, bool(g.photos)) for g in places]
         self._sections.append((head, items))
+
+    def _show_towns(self, text: str) -> list[int]:
+        """Lists the towns named like `text` that the lists above lack; gives the heights of the rows shown."""
+        if self._suggest is None or self._towns_head is None:
+            return []
+        for item in self._towns:
+            self.choices.takeItem(self.choices.row(item))
+        known = [item.data(Qt.ItemDataRole.UserRole) for _, items in self._sections for item in items]
+        self._towns = [self._item(town, "", False) for town in self._suggest(text)
+                       if not any(same_place(town, k) for k in known)]
+        self._towns_head.setHidden(not self._towns)
+        return [self._towns_head.sizeHint().height(), *(t.sizeHint().height() for t in self._towns)] \
+            if self._towns else []
 
     def _filter(self, text: str) -> None:
         needle = " ".join(text.split()).casefold()
@@ -162,13 +199,14 @@ class SetPlaceDialog(Sheet):
                     shown.append(item.sizeHint().height())
             head.setHidden(not shown)
             heights += [head.sizeHint().height(), *shown] if shown else []
+        heights += self._show_towns(text)
         self.choices.setCurrentRow(-1)
         self.choices.setVisible(bool(heights))
         self.choices.setFixedHeight(sum(heights[:10]) + 4)
         self._update()
 
     def _visible_places(self) -> list[QListWidgetItem]:
-        return [item for _, items in self._sections for item in items if not item.isHidden()]
+        return [item for _, items in self._sections for item in items if not item.isHidden()] + self._towns
 
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:  # noqa: N802
         """Up and Down in the box move the highlight through the list."""
@@ -280,16 +318,26 @@ class TextDialog(Sheet):
     """One line of text, such as a caption or the owner; empty means "take it away"."""
 
     def __init__(self, parent: QWidget | None, title: str, intro: str, current: str, ok_text: str,
-                 note: str = "") -> None:
+                 note: str = "", suggest: Suggest | None = None) -> None:
         super().__init__(parent, title, 440)
         self.entry = QLineEdit(current)
         self.entry.selectAll()
+        if suggest is not None:
+            self._offer(suggest)
         self.body.addWidget(label(intro, "muted", wrap=True))
         self.body.addWidget(self.entry)
         self.note = label(note, "small", wrap=True)
         self.note.setVisible(bool(note))
         self.body.addWidget(self.note)
         self.add_buttons(ok_text)
+
+    def _offer(self, suggest: Suggest) -> None:
+        """A list under the box of towns named like what is typed; a town found by another of its names shows too."""
+        towns = QStringListModel(self)
+        completer = QCompleter(towns, self)
+        completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        self.entry.setCompleter(completer)
+        self.entry.textEdited.connect(lambda text: (towns.setStringList(suggest(text)), completer.complete()))
 
     def value(self) -> str:
         return " ".join(self.entry.text().split())

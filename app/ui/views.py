@@ -9,17 +9,19 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QResizeEvent
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QFrame, QHeaderView, QMenu, QStackedWidget, QTreeWidget, QTreeWidgetItem, QWidget,
+    QAbstractItemView, QComboBox, QFrame, QHeaderView, QMenu, QPushButton, QStackedWidget, QTreeWidget,
+    QTreeWidgetItem, QWidget,
 )
 
 from app.core.dates import CaptureDate
+from app.core.place_index import PlaceIndex
 from app.core.places import PlaceSource, StampField
 from app.ui.canvas import PhotoCanvas, Section, State
-from app.ui.dialogs import PlaceChoice, SetDateDialog, SetPlaceDialog, TextDialog
+from app.ui.dialogs import PlaceChoice, SetDateDialog, SetPlaceDialog, Suggest, TextDialog, town_suggester
 from app.ui.kit import Segmented, boxed, button, column, label, link, row
 from app.ui.places import NO_PLACE, PlacesView
 from app.ui.sources import count_text
-from app.ui.theme import ACCENT, ACCENT_DARK, MUTED, WARN, icon
+from app.ui.theme import ACCENT, ACCENT_DARK, MUTED, TEXT, WARN, icon
 from app.ui.workers import SessionWorker, ThumbLoader
 from app.workspace.groups import FolderRow, PlaceGroup, day_title, devices, places_label, places_used, time_span
 from app.workspace.session import PhotoInfo, Scope, Snapshot
@@ -27,11 +29,16 @@ from app.workspace.session import PhotoInfo, Scope, Snapshot
 GRID, FOLDERS, TIMELINE, PLACES = range(4)
 ALL_DEVICES = "All cameras"
 # What the selection bar says with nothing selected, so selecting never moves the photos under the pointer.
+# The longest that fits is shown.
 SELECT_HINTS = {
-    GRID: "Click a photo to select it; Shift-click another to take all in between.",
-    FOLDERS: "Click a folder to set a place, date or caption for all its photos.",
-    TIMELINE: "Drag across photos, or use “Select group” to take a whole outing.",
-    PLACES: "Click a photo to select it; Shift-click another to take all in between.",
+    GRID: ("Click a photo, then another to take every photo in between.",
+           "Click a photo, then another to take all in between."),
+    FOLDERS: ("Click a folder to set a place, date or caption for all its photos.",
+              "Click a folder to change all its photos."),
+    TIMELINE: ("Click a photo, then another to take all in between, or use “Select group”.",
+               "Click a photo, then another to take all in between."),
+    PLACES: ("Click a photo, then another to take every photo in between.",
+             "Click a photo, then another to take all in between."),
 }
 
 
@@ -142,10 +149,11 @@ class PhotosPanel(QFrame):
 
     current_photo = Signal(object)  # Path
 
-    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader) -> None:
+    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader, towns: PlaceIndex | None = None) -> None:
         super().__init__()
         self.setObjectName("panel")
         self.worker = worker
+        self.towns = towns
         self.snap: Snapshot | None = None
         self.running = False
         self.run_states: dict[Path, State] = {}
@@ -197,6 +205,7 @@ class PhotosPanel(QFrame):
     # ------------------------------------------------------------------ building
     def _selection_bar(self) -> QStackedWidget:
         self.sel_label = label("", "strong")
+        self._sel_text = ""  # the label's words in full; a narrow panel shortens them
         self.set_place = button("Set place…", "pin")
         self.set_date = button("Set date…", "calendar")
         self.caption = button("Caption…", "caption")
@@ -206,8 +215,11 @@ class PhotosPanel(QFrame):
         menu.addAction("Clear what I set", self.clear_mine)
         self.more.setMenu(menu)
         self.clear_link = link("Clear")
-        self._bar_words = {b: b.text() for b in (self.set_place, self.set_date, self.caption)}
-        self._bar_wide = 0  # the action bar's width with words, measured while they show
+        # Each part's words, the icon it shows without them, and how squeezed the bar must be to drop them.
+        self._bar_parts: list[tuple[QPushButton, str, QIcon | None, int]] = [
+            (self.set_place, self.set_place.text(), None, 1), (self.set_date, self.set_date.text(), None, 1),
+            (self.caption, self.caption.text(), None, 1), (self.more, self.more.text(), QIcon(icon("more", TEXT)), 2),
+            (self.clear_link, self.clear_link.text(), QIcon(icon("x", ACCENT)), 2)]
         self.set_place.clicked.connect(lambda: self.ask_place())
         self.set_date.clicked.connect(lambda: self.ask_date())
         self.caption.clicked.connect(self.ask_caption)
@@ -292,24 +304,47 @@ class PhotosPanel(QFrame):
             named = {g.text for g in (*snap.places.found, *snap.places.yours) if g.photos}
             self.count_label.setText(f"{count_text(len(photos))} in {count_text(len(named), 'place')}")
         self._show_selection()
-        self._fit()
 
     def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
         super().resizeEvent(e)
         self._fit()
 
     def _fit(self) -> None:
-        """Shows icons alone, named in their tooltips, where the panel is too narrow for the words."""
+        """Fits the view switch and the selection bar to the panel: icons alone, named in tooltips, then fewer words."""
         m = self.layout().contentsMargins()
         room = self.width() - m.left() - m.right()
         beside = [w for w in (self.device, self.count_label, self.show_all) if not w.isHidden()]
         self.views.set_compact(self.views.wide_width() + sum(12 + w.sizeHint().width() for w in beside) > room)
-        if self.set_place.text():
-            self._bar_wide = self.actionbar.sizeHint().width()
-        narrow = self._bar_wide > room
-        for b, words in self._bar_words.items():
-            b.setText("" if narrow else words)
-            b.setToolTip(words if narrow else "")
+        self._fit_hint(room)
+        self.sel_label.setText(self._sel_text)
+        self.sel_label.setToolTip("")
+        for squeeze in range(4):
+            self._squeeze_bar(squeeze)
+            if self.actionbar.sizeHint().width() <= room:
+                return
+        over = self.actionbar.sizeHint().width() - room
+        fm = self.sel_label.fontMetrics()
+        self.sel_label.setText(fm.elidedText(self._sel_text, Qt.TextElideMode.ElideMiddle,
+                                             max(fm.averageCharWidth() * 8, self.sel_label.sizeHint().width() - over)))
+        self.sel_label.setToolTip(self._sel_text)
+
+    def _fit_hint(self, room: int) -> None:
+        m = self.hintbar.layout().contentsMargins()
+        room -= m.left() + m.right()
+        hints, fm = SELECT_HINTS[self.stack.currentIndex()], self.hint.fontMetrics()
+        fits = next((h for h in hints if fm.horizontalAdvance(h) <= room), None)
+        self.hint.setText(fits or fm.elidedText(hints[-1], Qt.TextElideMode.ElideRight, room))
+        self.hint.setToolTip("" if fits == hints[0] else hints[0])
+
+    def _squeeze_bar(self, squeeze: int) -> None:
+        """0 shows every word; 1 drops the actions' words; 2 drops More's and Clear's; 3 leaves Clear to Esc."""
+        for b, words, short_icon, drops_at in self._bar_parts:
+            short = squeeze >= drops_at
+            b.setText("" if short else words)
+            b.setToolTip(words if short else "")
+            if short_icon is not None:
+                b.setIcon(short_icon if short else QIcon())
+        self.clear_link.setVisible(squeeze < 3)
 
     def canvas(self) -> PhotoCanvas | None:
         return {GRID: self.grid, TIMELINE: self.timeline, PLACES: self.places.canvas}.get(self.stack.currentIndex())
@@ -334,10 +369,10 @@ class PhotosPanel(QFrame):
             text = f"Folder “{folder.name}” selected" if folder else ""
         else:
             text = f"{len(photos):,} selected" if photos else ""
-        self.sel_label.setText(text)
-        self.hint.setText(SELECT_HINTS[self.stack.currentIndex()])
+        self._sel_text = text
         self.selbar.setCurrentWidget(self.actionbar if text else self.hintbar)
         self.selbar.setVisible(not self.running)
+        self._fit()
 
     def clear_selection(self) -> None:
         if (canvas := self.canvas()) is not None:
@@ -379,7 +414,8 @@ class PhotosPanel(QFrame):
 
     def place_answer(self, title: str, intro: str, can_clear: bool) -> PlaceChoice | None:
         assert self.snap is not None
-        return SetPlaceDialog(self, title, intro, self.snap.places, can_clear).choice()
+        return SetPlaceDialog(self, title, intro, self.snap.places, can_clear,
+                              town_suggester(self.towns, self.snap)).choice()
 
     def ask_date(self, only: Sequence[Path] | None = None) -> None:
         scope, photos, folder = self.target(only)
@@ -413,12 +449,16 @@ class PhotosPanel(QFrame):
         if answer is not None:
             self._apply("owner", answer or None)
 
-    def text_answer(self, title: str, intro: str, current: str, ok_text: str, note: str = "") -> str | None:
-        return TextDialog(self, title, intro, current, ok_text, note).choice()
+    def text_answer(self, title: str, intro: str, current: str, ok_text: str, note: str = "",
+                    suggest: Suggest | None = None) -> str | None:
+        return TextDialog(self, title, intro, current, ok_text, note, suggest).choice()
+
+    def _towns(self) -> Suggest | None:
+        return town_suggester(self.towns, self.snap) if self.snap else None
 
     def ask_new_place(self) -> None:
         text = self.text_answer("Add a place", "Save a place to use later: drag photos onto it, or pick it in "
-                                "Set place.", "", "Add place")
+                                "Set place.", "", "Add place", suggest=self._towns())
         if text:
             self.worker.submit(lambda s: s.add_saved_place(text))
             self.places.choose_later(("yours", text))
@@ -431,7 +471,7 @@ class PhotosPanel(QFrame):
             intro = f"The new name goes on every photo and folder you gave “{group.text}”."
         else:
             intro = "The new name is saved for later."
-        text = self.text_answer(f"Rename “{group.text}”", intro, group.text, "Rename")
+        text = self.text_answer(f"Rename “{group.text}”", intro, group.text, "Rename", suggest=self._towns())
         if text and text != group.text:
             self.worker.submit(lambda s: s.rename_place(group, text))
             self.places.choose_later(("yours", text))

@@ -36,7 +36,7 @@ def describe(group: PlaceGroup | None, without: int) -> str:
                 f"set for {'it' if without == 1 else 'them'}. The stamp has no place line.")
     n = len(group.photos)
     if group.kind == "found":
-        if group.guessed:
+        if group.guessed and len(group.guessed) < n:
             sure = n - len(group.guessed)
             how = group.note[:1].lower() + group.note[1:]
             return f"{count_text(n)}: {sure:,} {how}, {len(group.guessed):,} guessed."
@@ -127,7 +127,9 @@ class PlaceList(QListWidget):
 
     def _place(self, g: PlaceGroup) -> None:
         note = g.note
-        if g.guessed:
+        if len(g.guessed) == len(g.photos) > 0:
+            note = f'<span style="color:{WARN}">{note}</span>'
+        elif g.guessed:
             note += f'  ·  <span style="color:{WARN}">{len(g.guessed):,} guessed</span>'
         used = bool(g.photos)
         self._item((g.kind, g.text), g.text, note, len(g.photos), "pin", ACCENT if used else MUTED, "")
