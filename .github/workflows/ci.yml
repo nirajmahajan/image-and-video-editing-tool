@@ -36,15 +36,13 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: tests/.cache
-          key: fixtures-${{ hashFiles('tests/fixtures/raws.json') }}
+          key: fixtures-${{ hashFiles('tests/fixtures/raws.json', 'tests/fixtures/make_fixtures.py', 'app/core/icc.py') }}
+          restore-keys: fixtures-
 
       - run: uv sync --locked
       - run: uv run --no-sync python native/build.py
       - run: uv run --no-sync python tools/fetch.py
-      - run: |
-          set -o pipefail
-          uv run --no-sync pytest -q -n 2 -rfE 2>&1 | tee pytest.log
+      - run: uv run --no-sync pytest -q -n 2 --junitxml=junit.xml
 
-      - if: failure()
-        run: |
-          { echo '```'; tail -n 200 pytest.log 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: failure() && hashFiles('junit.xml') != ''
+        run: uv run --no-sync python tools/ci_annotate.py junit.xml

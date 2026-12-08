@@ -73,6 +73,9 @@ def fixtures_dir(raw: Callable[[str], Path], et: ExifTool) -> Path:
         os.replace(work, target)
     except OSError:
         shutil.rmtree(work, ignore_errors=True)
+    for stale in target.parent.iterdir():
+        if stale != target and "." not in stale.name:
+            shutil.rmtree(stale, ignore_errors=True)
     return target
 
 
