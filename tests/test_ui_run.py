@@ -32,6 +32,18 @@ class Answers:
         monkeypatch.setattr(window, "open_path", lambda path: self.asked.append(f"open {path}"))
 
 
+def delete(path: Path) -> None:
+    """Deletes a photo as a person would: Windows refuses while a thumbnail or the preview is still reading it."""
+    def deleted() -> bool:
+        try:
+            path.unlink()
+        except PermissionError:
+            return False
+        return True
+
+    wait_until(deleted)
+
+
 def loaded(window, root):
     window.add_inputs([root])
     wait_until(lambda: settled(window))
@@ -82,7 +94,7 @@ def test_stop_finishes_running_and_reports_stopped(window, tmp_path, fixtures_di
 def test_file_removed_after_scan_fails_alone(window, root, monkeypatch):
     answers = Answers(loaded(window, root), monkeypatch)
     gone = root / "home" / "b.jpg"
-    gone.unlink()
+    delete(gone)
     window.start.click()
     summary, look = finished(window, answers)
     assert [r.src for r in summary.failed] == [gone]
@@ -131,7 +143,7 @@ def test_short_of_space_asks(window, root, monkeypatch):
 
 def test_show_photos_filters_grid(window, root, monkeypatch):
     answers = Answers(loaded(window, root), monkeypatch, done="show")
-    (root / "home" / "b.jpg").unlink()
+    delete(root / "home" / "b.jpg")
     window.start.click()
     finished(window, answers)
     wait_until(lambda: window.photos.grid.isVisible() or True)
