@@ -42,14 +42,12 @@ jobs:
           git clone -q https://github.com/google/jpegli $env:RUNNER_TEMP/jpegli
           git -C $env:RUNNER_TEMP/jpegli checkout -q $env:JPEGLI_SHA
           git -C $env:RUNNER_TEMP/jpegli submodule update --init --depth 1 third_party/highway third_party/libjpeg-turbo
-          cmake -S spike/native -B $env:RUNNER_TEMP/build-win -G Ninja `
-            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_BUILD_TYPE=Release `
-            -DJPEGLI_SRC="$env:RUNNER_TEMP/jpegli"
+          cmake -S spike/native -B $env:RUNNER_TEMP/build-win -A x64 -DJPEGLI_SRC="$env:RUNNER_TEMP/jpegli"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build $env:RUNNER_TEMP/build-win --target jpegliwrap
+          cmake --build $env:RUNNER_TEMP/build-win --config Release --target jpegliwrap
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force spike/smoke/libs | Out-Null
-          Copy-Item $env:RUNNER_TEMP/build-win/jpegliwrap.dll spike/smoke/libs/
+          Copy-Item $env:RUNNER_TEMP/build-win/Release/jpegliwrap.dll spike/smoke/libs/
           dumpbin /nologo /dependents spike/smoke/libs/jpegliwrap.dll
 
       - name: Build ssimu2.dll
