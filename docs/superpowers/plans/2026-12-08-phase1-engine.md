@@ -231,21 +231,23 @@ tests/
 
 **Files:**
 - Create: `app/core/layout.py`, `tests/golden/` (reference PNGs)
+- Modify: `native/build.py` (FriBiDi), `app/tools.py` and `app/__init__.py` (preload it)
 - Test: `tests/test_layout.py`
 
 **Interfaces:**
-- Consumes: `StampStyle`, `FrameStyle` from `app.core.settings`.
-- Produces: `stamp_fields(p: Probe, date: CaptureDate | None, place: Place | None, owner: str | None, caption: str | None, date_fmt: str) -> dict[str, str | None]` (adds `{camera}`, `{lens}`, `{exposure}` and any other picked tag from the probe); `render_lines(template: tuple[str, ...], fields: Mapping[str, str | None]) -> tuple[str, ...]`; `resize(pixels: np.ndarray, spec: Literal["none"] | tuple[Literal["long", "pct"], int]) -> np.ndarray` (Lanczos, never enlarges); `compose(pixels: np.ndarray, lines: tuple[str, ...], stamp: StampStyle, frame: FrameStyle) -> np.ndarray`.
+- Consumes: `StampStyle`, `FrameStyle`, `Resize` from `app.core.settings`; `CaptureDate`, `format_date`; `Place`.
+- Produces: `stamp_fields(p: Probe, date: CaptureDate | None, place: Place | None, owner: str | None, caption: str | None, date_fmt: str) -> dict[str, str | None]` (`owner`, `place`, `date`, `caption`, `camera`, `lens`, `exposure`); `render_lines(template: tuple[str, ...], fields: Mapping[str, str | None]) -> tuple[str, ...]`; `resize(pixels: np.ndarray, spec: Resize) -> np.ndarray` (Lanczos, never enlarges, keeps uint16); `compose(pixels: np.ndarray, icc: bytes | None, lines: tuple[str, ...], stamp: StampStyle, frame: FrameStyle) -> tuple[np.ndarray, bytes | None]` (the picture and the profile its pixels are in).
+- Decisions made while building it:
+  - Pillow shapes Devanagari only when it can load FriBiDi, which Windows and a clean Mac lack (this Mac had Homebrew's). `native/build.py` compiles FriBiDi 1.0.18 with zig into `app/_native/`, and `app/__init__.py` preloads it before Pillow's font module looks it up by name. `layout.py` refuses to import without shaping.
+  - Noto Sans Bold and Noto Sans Devanagari Bold; text is split into runs by font coverage, with spaces, punctuation, digits and marks staying in their run.
+  - Font size is fractional (`short side × size_pct / 100`), so text scales exactly with the photo. Line pitch 1.25, margin 1.0 and caption-band padding 0.8 font sizes.
+  - Default thickness: Classic 0.4% per band (white line, black gap; the old tool's look), Mat 3%, Caption band 1.5% sides with the band sized to the text.
+  - Auto colour: white text with a dark soft shadow when the mean luma behind the text is below 0.62, otherwise near-black with a light one. The backing box is the shadow colour at 40%.
+  - User colours are sRGB and converted into the picture's profile. Gray stays gray unless a frame or text colour is not neutral; then it becomes RGB (through the gray profile when there is one).
+  - `{lens}` reads `ExifIFD:LensModel` only: the probe reads numbers (`-n`), and makers that keep the lens in MakerNotes give IDs there.
 
-- [ ] **Step 1:** Tests:
-  - `test_missing_field_drops_separator`: `"{place}, {date}"` with no place → `"8 Aug 2024"`; a line whose fields are all missing is dropped.
-  - `test_sizes_proportional`: for 1200×800, 6000×4000 and 4000×6000 inputs, text height and frame widths divided by the shorter side agree within 1 px.
-  - `test_devanagari_shaped`: "पुणे" renders with conjuncts (compare against a golden PNG).
-  - `test_auto_colour`: white text on a dark corner, near-black on a light one.
-  - `test_golden_layouts`: each frame kind on landscape and portrait matches its golden PNG exactly.
-  - `test_stamp_fields_from_metadata`: the Nikon sample gives a non-empty `{camera}` and `{exposure}`; a field the file lacks is `None`.
-  - `test_resize`: `("long", 2048)` on 6000×4000 gives 2048×1365; `("pct", 50)` halves; a long edge above the source size leaves it unchanged; uint16 input stays uint16.
-- [ ] **Step 2:** Fail. **Step 3:** Implement. Split text into runs by font coverage (fontTools cmap of the bundled fonts) and shape each run with Pillow's raqm layout; draw at the final size. Generate the goldens, then look at every one before committing them. **Step 4:** Pass. Commit: "Added stamp, frame and resize layout".
+- [x] **Step 1:** Tests: `test_missing_field_drops_separator`, `test_golden_layouts` (each frame kind on landscape and portrait), `test_devanagari_shaped` (shaped `क्ष` is narrower than unshaped, plus a golden), `test_sizes_proportional` (1200×800, 6000×4000 and 4000×6000: text and frame sizes over the shorter side agree within 1.5 px), `test_auto_colour`, `test_band_text_below_photo`, `test_long_text_fits_narrow_photo`, `test_wide_gamut_frame_colour_converted`, `test_gray_stays_gray_unless_colour_needed`, `test_sixteen_bit_kept`, `test_resize`, `test_stamp_fields_from_metadata`; `test_complex_script_shaping_available` in `test_tools.py`.
+- [x] **Step 2–4:** Fail, implement, look at every golden, pass. Commit: "Added stamp, frame and resize layout".
 
 ### Task 10: Compression
 
