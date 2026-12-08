@@ -57,12 +57,16 @@ def test_folder_rows_counts_and_set_by():
     assert (top.count, [k.name for k in top.children]) == (8, ["Diwali", "Goa", "Misc", "Mixed"])
     diwali, goa, misc, mixed = top.children
     assert (diwali.set_by, diwali.dates, diwali.count) == ("GPS", "1–3 Nov 2024", 2)
+    assert diwali.place_label == "Pune, Maharashtra + 1 more"
+    assert diwali.places == (("Pune, Maharashtra", 1), ("Lonavala, Maharashtra", 1))
+    assert [k.place_label for k in diwali.children] == ["Pune, Maharashtra", "Lonavala, Maharashtra"]
     assert (goa.set_by, goa.place_label) == ("This folder", "Goa")
     beach, old = goa.children
     assert (beach.set_by, beach.place_label) == ("Folder above", "Goa")
     assert (old.set_by, old.place_label, old.count) == ("This folder", "Old Goa, Goa", 2)
     assert (misc.set_by, misc.place_label, misc.dates) == ("Not set", "No place", "")
-    assert mixed.set_by == "Several"
+    assert (mixed.set_by, mixed.place_label) == ("Several", "Home + 1 more")
+    assert (misc.places, misc.without_place, top.without_place) == ((), 1, 1)
 
 
 def test_place_groups_sections():

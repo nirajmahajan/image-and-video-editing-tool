@@ -135,6 +135,7 @@ def test_thumbnail_cache_is_bounded_and_refetched(make):
     c = make([Section("", "", ps)])
     image = QImage(32, 24, QImage.Format.Format_RGB888)
     image.fill(QColor("red"))
+    c._asked.update(ps)
     for p in ps:
         c.set_thumbnail(p, image)
     assert len(c._thumbs) == PhotoCanvas.CACHED and ps[0] not in c._thumbs

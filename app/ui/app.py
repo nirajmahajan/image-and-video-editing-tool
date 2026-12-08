@@ -7,10 +7,11 @@ import sys
 from PySide6.QtWidgets import QApplication
 
 from app.core.exiftool import ExifTool
+from app.core.thumbs import ThumbCache
 from app.tools import app_data_dir
 from app.ui.theme import APP_TITLE, QSS
 from app.ui.window import MainWindow
-from app.ui.workers import SessionWorker
+from app.ui.workers import SessionWorker, ThumbLoader
 from app.workspace.prefs import load_prefs
 from app.workspace.session import Session
 
@@ -25,7 +26,8 @@ def main() -> int:
     app_dir = app_data_dir()
     et = ExifTool()
     worker = SessionWorker(lambda: Session(et, app_dir, load_prefs(app_dir)))
-    window = MainWindow(worker)
+    thumbs = ThumbLoader(ThumbCache(app_dir / "thumbs"))
+    window = MainWindow(worker, thumbs)
     room = app.primaryScreen().availableGeometry()
     if room.width() < START_SIZE[0] or room.height() < START_SIZE[1]:
         window.showMaximized()
@@ -35,6 +37,7 @@ def main() -> int:
     try:
         return app.exec()
     finally:
+        thumbs.stop()
         et.close()
 
 

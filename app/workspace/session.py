@@ -22,6 +22,7 @@ from app.core.places import (
     empty_overrides,
 )
 from app.core.probe import Probe
+from app.core.settings import Settings
 from app.jobs.plan import (
     Batch,
     PhotoJob,
@@ -44,7 +45,7 @@ from app.workspace.groups import (
     source_groups,
     timeline,
 )
-from app.workspace.prefs import Prefs, apply_preset, same_place, save_prefs
+from app.workspace.prefs import Prefs, apply_preset, same_place, save_prefs, with_caption_line
 
 Scope = Literal["photos", "folder", "session"]
 Progress = Callable[[int, int], None]
@@ -69,6 +70,7 @@ class Snapshot:
     places: PlaceGroups
     timeline: tuple[TimeGroup, ...]
     folders: tuple[FolderRow, ...]
+    settings: Settings
     without_place: int
     without_date: int
     others: int  # files copied unchanged
@@ -113,7 +115,7 @@ class Session:
 
     # ------------------------------------------------------------------ inputs
     @property
-    def settings(self):  # noqa: ANN201
+    def settings(self) -> Settings:
         return dataclasses.replace(self.prefs.settings, out_root=self.out_root)
 
     def _root(self) -> Path | None:
@@ -186,9 +188,28 @@ class Session:
 
     def set_value(self, name: StampField, scope: Scope, value: str | None, photos: Sequence[Path] = (),
                   folder: Path | None = None) -> None:
-        """Sets or (with None) clears one stamp field for some photos, a folder, or the whole session."""
+        """Sets or (with None) clears one stamp field for some photos, a folder, or the whole session.
+
+        A caption also adds the caption line to the stamp when it has none, so the caption shows.
+        """
         if value is not None:
             value = self.canonical_place(value) if name == "place" else value.strip()
+        self._put(name, scope, value, photos, folder)
+        if name == "place" and value:
+            self.prefs.remember_place(value)
+        if name == "caption" and value:
+            self.prefs.settings = dataclasses.replace(self.prefs.settings,
+                                                      template=with_caption_line(self.prefs.settings.template))
+        self._resolve()
+
+    def clear_values(self, scope: Scope, photos: Sequence[Path] = (), folder: Path | None = None) -> None:
+        """Takes away everything the user set for these photos or this folder: place, date, owner and caption."""
+        for name in self.overrides:
+            self._put(name, scope, None, photos, folder)
+        self._resolve()
+
+    def _put(self, name: StampField, scope: Scope, value: str | None, photos: Sequence[Path],
+             folder: Path | None) -> None:
         fo = self.overrides[name]
         if scope == "photos":
             for src in self._present(photos):
@@ -207,9 +228,6 @@ class Session:
             fo.session = value
             if name == "owner":
                 self.prefs.owner = value or ""
-        if name == "place" and value:
-            self.prefs.remember_place(value)
-        self._resolve()
 
     def rename_place(self, group: PlaceGroup, text: str) -> None:
         text = self.canonical_place(text)
@@ -284,7 +302,7 @@ class Session:
         return Snapshot(
             version=self._version, photos=infos,
             sources=source_groups(self.scan.inputs, self.scan.roots, infos) if self.scan else (),
-            places=groups, timeline=timeline(infos),
+            places=groups, timeline=timeline(infos), settings=self.settings,
             folders=folder_rows(infos, self.scan.roots if self.scan else (), self.overrides["place"],
                                 self.settings.date_format),
             without_place=len(groups.none), without_date=sum(1 for p in infos if not p.date),

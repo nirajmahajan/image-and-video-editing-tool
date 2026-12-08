@@ -11,8 +11,8 @@ from typing import Literal
 
 from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (
-    QColor, QDrag, QFont, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen,
-    QPixmap, QResizeEvent,
+    QColor, QDrag, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPainterPath,
+    QPaintEvent, QPen, QPixmap, QResizeEvent, QShowEvent,
 )
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QRubberBand
 
@@ -142,7 +142,9 @@ class PhotoCanvas(QAbstractScrollArea):
         self.viewport().update()
 
     def set_thumbnail(self, path: Path, image: QImage) -> None:
-        """A thumbnail from the loader; a null image marks a file that cannot be shown."""
+        """A thumbnail this canvas asked for; a null image marks a file that cannot be shown."""
+        if path not in self._asked:
+            return
         self._asked.discard(path)
         self._thumbs[path] = image
         self._thumbs.move_to_end(path)
@@ -269,6 +271,9 @@ class PhotoCanvas(QAbstractScrollArea):
                 return si
         return None
 
+    def scroll_to_section(self, si: int) -> None:
+        self.verticalScrollBar().setValue(self._placed[si].top)
+
     def first_visible(self) -> Path | None:
         top = self._top()
         visible = self._photos_in(top, top + self.viewport().height())
@@ -289,6 +294,17 @@ class PhotoCanvas(QAbstractScrollArea):
         self.viewport().update()
 
     # ------------------------------------------------------------------ events
+    def hideEvent(self, e: QHideEvent) -> None:  # noqa: N802
+        """A hidden view lets its thumbnails go; the disk cache gives them back quickly when it shows again."""
+        self._thumbs.clear()
+        self._scaled.clear()
+        self._asked.clear()
+        super().hideEvent(e)
+
+    def showEvent(self, e: QShowEvent) -> None:  # noqa: N802
+        super().showEvent(e)
+        self._request_near()
+
     def resizeEvent(self, e: QResizeEvent) -> None:  # noqa: N802
         anchor = self.first_visible()
         offset = self._top() - self.cell_rect(anchor).y() if anchor else 0

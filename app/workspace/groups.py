@@ -77,6 +77,20 @@ def timeline(photos: Sequence[PhotoInfo], gap: timedelta = GROUP_GAP) -> tuple[T
     return tuple(out)
 
 
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def day_title(day: date) -> str:
+    """`Saturday 2 November 2024`, in English whatever the computer's language."""
+    return f"{WEEKDAYS[day.weekday()]} {day.day} {MONTHS[day.month - 1]} {day.year}"
+
+
+def time_span(start: datetime, end: datetime) -> str:
+    """`9:14 – 9:52`, or one time when both are the same minute."""
+    a, b = f"{start.hour}:{start.minute:02}", f"{end.hour}:{end.minute:02}"
+    return a if a == b else f"{a} – {b}"
+
+
 def date_range(first: CaptureDate, last: CaptureDate, fmt: str) -> str:
     """`1–3 Nov 2024`, `28 Oct – 3 Nov 2024` or both dates in full, as short as the format allows."""
     a, b = first.value, last.value
@@ -100,6 +114,24 @@ class FolderRow:
     set_by: SetBy
     dates: str
     children: tuple[FolderRow, ...]
+    places: tuple[tuple[str, int], ...]  # what the stamps inside will say, most used first
+    without_place: int
+
+
+def places_used(photos: Iterable[PhotoInfo]) -> tuple[tuple[str, int], ...]:
+    """Each place the photos' stamps will show, with its photo count, most used first."""
+    counts: dict[str, int] = {}
+    for p in photos:
+        if p.place:
+            counts[p.place.text] = counts.get(p.place.text, 0) + 1
+    return tuple(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
+def places_label(used: Sequence[tuple[str, int]]) -> str:
+    """`Pune, Maharashtra`, or `Pune, Maharashtra + 2 more` when the photos get several places."""
+    if not used:
+        return "No place"
+    return used[0][0] + (f" + {len(used) - 1} more" if len(used) > 1 else "")
 
 
 def folder_rows(photos: Sequence[PhotoInfo], roots: Iterable[Path], places: FieldOverrides,
@@ -118,17 +150,20 @@ def folder_rows(photos: Sequence[PhotoInfo], roots: Iterable[Path], places: Fiel
             return None
         kids = sorted({(folder / f.relative_to(folder).parts[0]) for f in by_folder
                        if folder in f.parents}, key=lambda f: f.name.casefold())
-        label, by = _folder_place(folder, root, mine, places)
+        used = places_used(mine)
+        label, by = _folder_place(folder, root, mine, places, used)
         dates = sorted((p.date for p in mine if p.date), key=_when)
         return FolderRow(folder, folder.name, len(mine), label, by,
                          date_range(dates[0], dates[-1], date_fmt) if dates else "",
-                         tuple(r for k in kids if (r := row(k, root))))
+                         tuple(r for k in kids if (r := row(k, root))), used, sum(1 for p in mine if not p.place))
 
     unique_roots = sorted({r for r in roots}, key=str)
     return tuple(r for root in unique_roots if (r := row(root, root)))
 
 
-def _folder_place(folder: Path, root: Path, mine: list[PhotoInfo], places: FieldOverrides) -> tuple[str, SetBy]:
+def _folder_place(folder: Path, root: Path, mine: list[PhotoInfo], places: FieldOverrides,
+                  used: Sequence[tuple[str, int]]) -> tuple[str, SetBy]:
+    """The folder's own or inherited place; otherwise the places its photos will actually get."""
     if folder in places.folder:
         return places.folder[folder], "This folder"
     for above in folder.parents:
@@ -140,10 +175,10 @@ def _folder_place(folder: Path, root: Path, mine: list[PhotoInfo], places: Field
     if sources == {None}:
         return "No place", "Not set"
     if sources <= FOUND | {None}:
-        return "From each photo's GPS", "GPS"
+        return places_label(used), "GPS"
     if sources == {PlaceSource.SESSION}:
         return mine[0].place.text, "All photos"  # type: ignore[union-attr]
-    return "Several places", "Several"
+    return places_label(used), "Several"
 
 
 @dataclass(frozen=True)

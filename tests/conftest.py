@@ -125,3 +125,25 @@ def wait_until(condition: Callable[[], object], timeout: float = 20.0) -> None:
         if time.monotonic() > deadline:
             raise AssertionError("timed out waiting for the window")
         QTest.qWait(10)
+
+
+@pytest.fixture
+def window(qapp: Any, et: ExifTool, tmp_path: Path) -> Iterator[Any]:
+    """The main window over a fresh session, sized like a small laptop screen."""
+    from app.core.thumbs import ThumbCache
+    from app.ui.window import MainWindow
+    from app.ui.workers import SessionWorker, ThumbLoader
+    from app.workspace.prefs import Prefs
+    from app.workspace.session import Session
+
+    worker = SessionWorker(lambda: Session(et, tmp_path / "app", Prefs()))
+    thumbs = ThumbLoader(ThumbCache(tmp_path / "thumbs"))
+    w = MainWindow(worker, thumbs)
+    w.resize(1366, 768)
+    yield w
+    worker.close()
+    thumbs.stop()
+
+
+def settled(w: Any) -> bool:
+    return w.snap is not None and not w.scanning

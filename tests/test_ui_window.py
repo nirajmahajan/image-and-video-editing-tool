@@ -10,11 +10,9 @@ import app.jobs.plan as plan_module
 from app.core import thumbs
 from app.core.places import PlaceSource
 from app.core.thumbs import ThumbCache
-from app.ui.window import MainWindow, space_text
-from app.ui.workers import SessionWorker, ThumbLoader
-from app.workspace.prefs import Prefs
-from app.workspace.session import Session
-from tests.conftest import wait_until
+from app.ui.window import space_text
+from app.ui.workers import ThumbLoader
+from tests.conftest import settled, wait_until
 from tests.test_plan import tree
 
 
@@ -23,19 +21,6 @@ def root(tmp_path, fixtures_dir) -> Path:
     return tree(tmp_path, fixtures_dir, {
         "trip/pune.jpg": "metadata/gps_city.jpg", "trip/near.jpg": "formats/small.jpg",
         "trip/sea.jpg": "metadata/gps_ocean.jpg", "home/plain.png": "formats/small.png"})
-
-
-@pytest.fixture
-def window(qapp, et, tmp_path):
-    worker = SessionWorker(lambda: Session(et, tmp_path / "app", Prefs()))
-    w = MainWindow(worker)
-    w.resize(1366, 768)
-    yield w
-    worker.close()
-
-
-def settled(w: MainWindow) -> bool:
-    return w.snap is not None and not w.scanning
 
 
 def slow_probes(monkeypatch, seconds: float) -> None:
@@ -60,10 +45,10 @@ def test_add_folder_scans_and_shows_count(window, root):
     window.add_inputs([root])
     wait_until(lambda: settled(window))
     assert window.centre.currentIndex() == 1
-    assert window.photo_count.text() == "4 photos" and window.status.text() == "4 photos"
+    assert window.photos.count_label.text() == "4 photos" and window.status.text() == "4 photos"
     assert window.start.isEnabled()
-    assert window.no_place.itemAt(1).widget().text() == "3 without place"
-    assert window.no_date.itemAt(1).widget().text() == "2 without date"
+    assert window.no_place.text() == "3 without place"
+    assert window.no_date.text() == "2 without date"
     assert [(g.folder, g.photos, g.picked) for g in window.snap.sources] == [(root, 4, False)]
 
 

@@ -1,0 +1,287 @@
+"""Small dialogs shown over the window: Set place, Set date, and one line of text (caption, owner)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Literal
+
+from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QKeyEvent, QTextCharFormat
+from PySide6.QtWidgets import (
+    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QLabel, QLineEdit, QListWidget,
+    QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+)
+
+from app.core.dates import MONTHS, CaptureDate
+from app.ui.kit import Segmented, button, column, icon_label, label, link, row, section
+from app.ui.sources import count_text
+from app.ui.theme import ACCENT, MUTED, TEXT, icon
+from app.workspace.groups import PlaceGroup, PlaceGroups
+
+PlaceChoice = tuple[Literal["set", "clear"], str]
+DATE_SHOWN = "d MMM yyyy, H:mm"
+
+
+def _plain_calendar(cal: QCalendarWidget) -> None:
+    cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+    plain = QTextCharFormat()
+    plain.setForeground(QColor(TEXT))
+    for day in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
+        cal.setWeekdayTextFormat(day, plain)
+    for name, glyph in (("qt_calendar_prevmonth", "chev-left"), ("qt_calendar_nextmonth", "chev")):
+        if (arrow := cal.findChild(QToolButton, name)) is not None:
+            arrow.setIcon(QIcon(icon(glyph, TEXT)))
+
+
+class Sheet(QDialog):
+    """A dialog drawn as a panel over the dimmed window, with its title inside and buttons at the bottom right."""
+
+    def __init__(self, parent: QWidget | None, title: str, width: int) -> None:
+        super().__init__(parent)
+        self.setModal(True)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.panel = QFrame()
+        self.panel.setObjectName("panel")
+        self.panel.setFixedWidth(width)
+        shadow = QGraphicsDropShadowEffect(self.panel)
+        shadow.setBlurRadius(36)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(0, 0, 0, 70))
+        self.panel.setGraphicsEffect(shadow)
+        self.body = QVBoxLayout()
+        self.body.setSpacing(6)
+        self.buttons = row(None, spacing=10)
+        self.panel.setLayout(column(label(title, "h1"), self.body, 10, self.buttons, spacing=14,
+                                    margins=(24, 22, 24, 20)))
+        outer = QVBoxLayout()
+        outer.setContentsMargins(28, 20, 28, 36)
+        outer.addWidget(self.panel)
+        self.setLayout(outer)
+        self._dim: QWidget | None = None
+
+    def add_buttons(self, ok_text: str) -> QPushButton:
+        cancel = button("Cancel")
+        ok = button(ok_text, None, "primary")
+        ok.setDefault(True)
+        cancel.clicked.connect(self.reject)
+        ok.clicked.connect(self.accept)
+        self.buttons.addWidget(cancel)
+        self.buttons.addWidget(ok)
+        return ok
+
+    def showEvent(self, e: QEvent) -> None:  # noqa: N802
+        window = self.parentWidget().window() if self.parentWidget() else None
+        if window is not None:
+            self._dim = QWidget(window)
+            self._dim.setStyleSheet("background: rgba(20, 24, 30, 110);")
+            self._dim.setGeometry(window.rect())
+            self._dim.show()
+            self.adjustSize()
+            centre = window.mapToGlobal(window.rect().center())
+            self.move(centre.x() - self.width() // 2, centre.y() - self.height() // 2 - 30)
+        super().showEvent(e)
+
+    def done(self, result: int) -> None:
+        if self._dim is not None:
+            self._dim.deleteLater()
+            self._dim = None
+        super().done(result)
+
+
+class SetPlaceDialog(Sheet):
+    """Type a new place or pick one: the user's own places first, then the ones found in the photos."""
+
+    def __init__(self, parent: QWidget | None, title: str, intro: str, groups: PlaceGroups, can_clear: bool) -> None:
+        super().__init__(parent, title, 460)
+        self.entry = QLineEdit()
+        self.entry.setPlaceholderText("Type a new place, or pick one below")
+        self.entry.installEventFilter(self)
+        self.choices = QListWidget()
+        self.choices.setObjectName("choices")
+        self.choices.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._sections: list[tuple[QListWidgetItem, list[QListWidgetItem]]] = []
+        for title_text, places in (("Added by you", groups.yours), ("Found in the photos", groups.found)):
+            if places:
+                self._add_section(title_text, places)
+        self.clear_link = link("Use the place from GPS instead")
+        self.clear_link.setVisible(can_clear)
+        self.clear_link.clicked.connect(self._clear)
+        self.body.addWidget(label(intro, "muted", wrap=True))
+        self.body.addWidget(self.entry)
+        self.body.addSpacing(4)
+        self.body.addWidget(self.choices)
+        self.body.addWidget(self.clear_link, 0, Qt.AlignmentFlag.AlignLeft)
+        self.ok = self.add_buttons("Set place")
+        self._cleared = False
+        self.entry.textChanged.connect(self._filter)
+        self.choices.currentItemChanged.connect(lambda *_: self._update())
+        self.choices.itemDoubleClicked.connect(lambda _item: self.accept())
+        self._filter("")
+
+    def _add_section(self, title: str, places: tuple[PlaceGroup, ...]) -> None:
+        head = QListWidgetItem()
+        head.setFlags(Qt.ItemFlag.NoItemFlags)
+        head.setSizeHint(QSize(0, 30))
+        self.choices.addItem(head)
+        self.choices.setItemWidget(head, section(title))
+        items = []
+        for g in places:
+            item = QListWidgetItem()
+            item.setSizeHint(QSize(0, 35))
+            item.setData(Qt.ItemDataRole.UserRole, g.text)
+            self.choices.addItem(item)
+            note = count_text(len(g.photos)) if g.photos else g.note
+            line = QWidget()
+            line.setLayout(row(icon_label("pin", ACCENT if g.photos else MUTED, 16), QLabel(g.text), None,
+                               label(note, "small"), spacing=8, margins=(10, 0, 10, 0)))
+            self.choices.setItemWidget(item, line)
+            items.append(item)
+        self._sections.append((head, items))
+
+    def _filter(self, text: str) -> None:
+        needle = " ".join(text.split()).casefold()
+        heights = []
+        for head, items in self._sections:
+            shown = []
+            for item in items:
+                hidden = bool(needle) and needle not in item.data(Qt.ItemDataRole.UserRole).casefold()
+                item.setHidden(hidden)
+                if not hidden:
+                    shown.append(item.sizeHint().height())
+            head.setHidden(not shown)
+            heights += [head.sizeHint().height(), *shown] if shown else []
+        self.choices.setCurrentRow(-1)
+        self.choices.setVisible(bool(heights))
+        self.choices.setFixedHeight(sum(heights[:10]) + 4)
+        self._update()
+
+    def _visible_places(self) -> list[QListWidgetItem]:
+        return [item for _, items in self._sections for item in items if not item.isHidden()]
+
+    def eventFilter(self, obj: QObject, e: QEvent) -> bool:  # noqa: N802
+        """Up and Down in the box move the highlight through the list."""
+        if obj is self.entry and isinstance(e, QKeyEvent) and e.type() == QEvent.Type.KeyPress:
+            key = e.key()
+            if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
+                shown = self._visible_places()
+                if shown:
+                    at = shown.index(self.choices.currentItem()) if self.choices.currentItem() in shown else -1
+                    at = min(at + 1, len(shown) - 1) if key == Qt.Key.Key_Down else at - 1
+                    self.choices.setCurrentItem(shown[at] if at >= 0 else None)
+                    if at < 0:
+                        self.choices.setCurrentRow(-1)
+                return True
+        return super().eventFilter(obj, e)
+
+    def _update(self) -> None:
+        self.ok.setEnabled(self.choices.currentItem() is not None or bool(self.entry.text().strip()))
+
+    def _clear(self) -> None:
+        self._cleared = True
+        self.accept()
+
+    def value(self) -> PlaceChoice | None:
+        if self._cleared:
+            return "clear", ""
+        item = self.choices.currentItem()
+        text = item.data(Qt.ItemDataRole.UserRole) if item is not None else " ".join(self.entry.text().split())
+        return ("set", text) if text else None
+
+    def choice(self) -> PlaceChoice | None:
+        return self.value() if self.exec() == QDialog.DialogCode.Accepted else None
+
+
+class SetDateDialog(Sheet):
+    """Give the photos one date and time, or move their times earlier or later."""
+
+    def __init__(self, parent: QWidget | None, title: str, intro: str, current: CaptureDate | None,
+                 can_shift: bool) -> None:
+        super().__init__(parent, title, 440)
+        self.current = current
+        self.mode = Segmented([("Set the date", None), ("Move the time", None)])
+        self.mode.setEnabled(can_shift)
+        self.when = QDateTimeEdit()
+        self.when.setDisplayFormat(DATE_SHOWN)
+        self.when.setCalendarPopup(True)
+        _plain_calendar(self.when.calendarWidget())
+        start = current.value.replace(tzinfo=None) if current else datetime.now().replace(second=0, microsecond=0)
+        self.when.setDateTime(QDateTime(start))
+        self.direction = QComboBox()
+        self.direction.addItems(["Later", "Earlier"])
+        self.days, self.hours, self.minutes = QSpinBox(), QSpinBox(), QSpinBox()
+        for box, top, suffix in ((self.days, 3650, " days"), (self.hours, 23, " h"), (self.minutes, 59, " min")):
+            box.setRange(0, top)
+            box.setSuffix(suffix)
+        self.example = label("", "small", wrap=True)
+        set_page = QWidget()
+        set_page.setLayout(column(self.when, label("The same date goes on every photo.", "small"), spacing=6))
+        move_page = QWidget()
+        move_page.setLayout(column(row(self.direction, self.days, self.hours, self.minutes, spacing=6),
+                                   self.example, spacing=6))
+        self.pages = QStackedWidget()
+        self.pages.addWidget(set_page)
+        self.pages.addWidget(move_page)
+        self.mode.changed.connect(self.pages.setCurrentIndex)
+        for box in (self.days, self.hours, self.minutes):
+            box.valueChanged.connect(self._show_example)
+        self.direction.currentIndexChanged.connect(self._show_example)
+        self.body.addWidget(label(intro, "muted", wrap=True))
+        self.body.addWidget(self.mode)
+        self.body.addSpacing(4)
+        self.body.addWidget(self.pages)
+        self.add_buttons("Set date")
+        self._show_example()
+
+    def shift(self) -> timedelta:
+        delta = timedelta(days=self.days.value(), hours=self.hours.value(), minutes=self.minutes.value())
+        return -delta if self.direction.currentText() == "Earlier" else delta
+
+    def _show_example(self) -> None:
+        if self.current is None:
+            self.example.setText("Every photo's time moves by the same amount.")
+            return
+        before = self.current.value.replace(tzinfo=None)
+        after = before + self.shift()
+
+        def fmt(d: datetime) -> str:
+            return f"{d.day} {MONTHS[d.month - 1][:3]} {d.year}, {d.hour}:{d.minute:02}"
+
+        self.example.setText(f"Every photo's time moves by the same amount: {fmt(before)} becomes {fmt(after)}.")
+
+    def value(self) -> str | timedelta:
+        """Typed text the session reads back (offset of the current date kept), or a shift."""
+        if self.mode.index() == 1:
+            return self.shift()
+        chosen = self.when.dateTime().toPython()
+        offset = self.current.value.utcoffset() if self.current else None
+        text = chosen.strftime("%Y-%m-%d %H:%M:%S")
+        if offset is not None:
+            minutes = int(offset.total_seconds() // 60)
+            text += f"{'-' if minutes < 0 else '+'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
+        return text
+
+    def choice(self) -> str | timedelta | None:
+        return self.value() if self.exec() == QDialog.DialogCode.Accepted else None
+
+
+class TextDialog(Sheet):
+    """One line of text, such as a caption or the owner; empty means "take it away"."""
+
+    def __init__(self, parent: QWidget | None, title: str, intro: str, current: str, ok_text: str,
+                 note: str = "") -> None:
+        super().__init__(parent, title, 440)
+        self.entry = QLineEdit(current)
+        self.entry.selectAll()
+        self.body.addWidget(label(intro, "muted", wrap=True))
+        self.body.addWidget(self.entry)
+        self.note = label(note, "small", wrap=True)
+        self.note.setVisible(bool(note))
+        self.body.addWidget(self.note)
+        self.add_buttons(ok_text)
+
+    def value(self) -> str:
+        return " ".join(self.entry.text().split())
+
+    def choice(self) -> str | None:
+        return self.value() if self.exec() == QDialog.DialogCode.Accepted else None

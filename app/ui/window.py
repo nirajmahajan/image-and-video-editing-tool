@@ -5,14 +5,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import QFrame, QProgressBar, QLabel, QStackedWidget, QToolButton, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QStackedWidget, QToolButton, QWidget
 
-from app.ui.kit import Segmented, boxed, button, column, combo, icon_label, label, row
+from app.ui.kit import boxed, button, column, combo, label, row
 from app.ui.sources import SourcesPanel, count_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
-from app.ui.workers import Change, SessionWorker
+from app.ui.views import PLACES, PhotosPanel
+from app.ui.workers import Change, SessionWorker, ThumbLoader
 from app.workspace.groups import source_groups
 from app.workspace.prefs import PRESETS
 from app.workspace.session import Snapshot
@@ -37,9 +38,9 @@ def space_text(needed: int | None, free: int | None) -> tuple[str, bool]:
 
 
 class MainWindow(QWidget):
-    def __init__(self, worker: SessionWorker) -> None:
+    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader) -> None:
         super().__init__()
-        self.worker = worker
+        self.worker, self.thumbs = worker, thumbs
         self.snap: Snapshot | None = None
         self.inputs: list[Path] = []
         self.scanning = False
@@ -52,7 +53,8 @@ class MainWindow(QWidget):
         self.sources = SourcesPanel()
         self.centre = QStackedWidget()
         self.centre.addWidget(self._drop_zone())
-        self.centre.addWidget(self._photos_page())
+        self.photos = PhotosPanel(worker, thumbs)
+        self.centre.addWidget(self.photos)
         self.settings = boxed(column(), "panel")
         self.settings.setFixedWidth(SETTINGS_WIDTH)
         body = row(self.sources, self.centre, self.settings, spacing=14, margins=(14, 14, 14, 14))
@@ -100,28 +102,20 @@ class MainWindow(QWidget):
         lay.addStretch(1)
         return boxed(lay, "drop")
 
-    def _photos_page(self) -> QFrame:
-        self.views = Segmented([("Grid", "grid"), ("Folders", "tree"), ("Timeline", "timeline"), ("Places", "pin")])
-        self.photo_count = label("", "muted")
-        self.view_stack = QStackedWidget()
-        lay = column(row(self.views, None, self.photo_count, spacing=8), self.view_stack, spacing=12,
-                     margins=(18, 14, 18, 14))
-        lay.setStretch(1, 1)
-        return boxed(lay)
-
     def _bottom_bar(self) -> QFrame:
         self.status = label("", "muted")
-        self.no_place = row(icon_label("pin", WARN, 16), label("", "warn"), spacing=4)
-        self.no_date = row(icon_label("calendar", WARN, 16), label("", "warn"), spacing=4)
+        self.no_place = button("", "pin", "warnlink", WARN)
+        self.no_date = button("", "calendar", "warnlink", WARN)
+        self.no_place.setIconSize(QSize(16, 16))
+        self.no_date.setIconSize(QSize(16, 16))
+        self.no_place.clicked.connect(lambda: self.photos.show_view(PLACES))
+        self.no_date.clicked.connect(self.photos.show_without_date)
         self.space = label("", "muted")
         self.scan_bar = QProgressBar()
         self.scan_bar.setTextVisible(False)
         self.scan_bar.setFixedSize(220, 8)
         self.start = button("Start", "play", "primary", "white")
-        self.no_place_box, self.no_date_box = QWidget(), QWidget()
-        self.no_place_box.setLayout(self.no_place)
-        self.no_date_box.setLayout(self.no_date)
-        bar = boxed(row(self.status, 12, self.scan_bar, 6, self.no_place_box, 6, self.no_date_box, None, self.space,
+        bar = boxed(row(self.status, 12, self.scan_bar, 6, self.no_place, 2, self.no_date, None, self.space,
                         16, self.start, spacing=8, margins=(20, 10, 16, 10)), "bottombar")
         bar.setFixedHeight(68)
         return bar
@@ -177,6 +171,7 @@ class MainWindow(QWidget):
         self.scanning = False
         self.inputs = [p for g in snap.sources for p in g.paths]
         self.sources.show_sources(snap.sources, snap.out_root)
+        self.photos.show_snapshot(snap)
         self._refresh()
 
     def show_progress(self, done: int, total: int) -> None:
@@ -193,7 +188,6 @@ class MainWindow(QWidget):
         photos = len(snap.photos) if snap else 0
         has_inputs = bool(self.inputs)
         self.centre.setCurrentIndex(1 if has_inputs else 0)
-        self.photo_count.setText("" if self.scanning else count_text(photos))
         self.scan_bar.setVisible(self.scanning)
         ready = has_inputs and not self.scanning and snap is not None
         if self.error:
@@ -206,11 +200,11 @@ class MainWindow(QWidget):
             self.status.setText(count_text(photos))
         self.status.setObjectName("warn" if self.error else "muted" if not ready else "")
         self.status.style().polish(self.status)
-        self.no_place_box.setVisible(ready and bool(snap and snap.without_place))
-        self.no_date_box.setVisible(ready and bool(snap and snap.without_date))
+        self.no_place.setVisible(ready and bool(snap and snap.without_place))
+        self.no_date.setVisible(ready and bool(snap and snap.without_date))
         if snap:
-            self.no_place.itemAt(1).widget().setText(f"{snap.without_place:,} without place")
-            self.no_date.itemAt(1).widget().setText(f"{snap.without_date:,} without date")
+            self.no_place.setText(f"{snap.without_place:,} without place")
+            self.no_date.setText(f"{snap.without_date:,} without date")
         text, warn = space_text(snap.bytes_needed, snap.bytes_free) if ready and snap else ("", False)
         self.space.setText(text)
         self.space.setObjectName("warn" if warn else "muted")

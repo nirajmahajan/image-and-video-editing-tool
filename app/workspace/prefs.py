@@ -47,6 +47,14 @@ def preset_changed(s: Settings, name: str) -> bool:
     return any(_get(s, key) != value for key, value in PRESETS[name].items())
 
 
+def with_caption_line(template: tuple[str, ...]) -> tuple[str, ...]:
+    """The stamp's lines with a caption line after the owner's, unless some line already holds the caption."""
+    if any("{caption}" in line for line in template):
+        return template
+    at = next((i + 1 for i, line in enumerate(template) if "{owner}" in line), 0)
+    return (*template[:at], "{caption}", *template[at:])
+
+
 def same_place(a: str, b: str) -> bool:
     return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 

@@ -11,7 +11,9 @@ from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 APP_TITLE = "Image & Video Tool"
-ARROW = Path(__file__).resolve().parent / "assets" / "chevron-down.svg"
+ASSETS = Path(__file__).resolve().parent / "assets"
+ARROW = ASSETS / "chevron-down.svg"
+ARROW_UP = ASSETS / "chevron-up.svg"
 
 BG, PANEL, BORDER, LINE = "#F2F3F5", "#FFFFFF", "#DFE3E8", "#C9CFD6"
 TEXT, MUTED, FAINT = "#1A1D21", "#5B6470", "#8A929C"
@@ -67,6 +69,32 @@ QComboBox, QLineEdit {{ background: {PANEL}; border: 1px solid {LINE}; border-ra
     min-height: 22px; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox::down-arrow {{ image: url("{ARROW.as_posix()}"); width: 14px; height: 14px; }}
+QListWidget#choices {{ border: none; background: transparent; outline: none; }}
+QListWidget#choices::item {{ border-radius: 8px; }}
+QListWidget#choices::item:hover {{ background: #F4F6F8; }}
+QListWidget#choices::item:selected {{ background: {ACCENT_SOFT}; }}
+QSpinBox, QDateTimeEdit {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 5px 8px;
+    min-height: 22px; }}
+QDateTimeEdit::drop-down {{ border: none; width: 28px; }}
+QDateTimeEdit::down-arrow {{ image: url("{ARROW.as_posix()}"); width: 14px; height: 14px; }}
+QSpinBox {{ padding-right: 26px; }}
+QSpinBox::up-button, QSpinBox::down-button {{ subcontrol-origin: border; border: none; width: 22px;
+    background: transparent; }}
+QSpinBox::up-button {{ subcontrol-position: top right; margin: 4px 4px 0 0; }}
+QSpinBox::down-button {{ subcontrol-position: bottom right; margin: 0 4px 4px 0; }}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {{ background: #EEF0F3; border-radius: 4px; }}
+QSpinBox::up-arrow {{ image: url("{ARROW_UP.as_posix()}"); width: 11px; height: 11px; }}
+QSpinBox::down-arrow {{ image: url("{ARROW.as_posix()}"); width: 11px; height: 11px; }}
+QCalendarWidget QToolButton {{ border: none; background: transparent; color: {TEXT}; padding: 4px 8px;
+    border-radius: 6px; font-weight: 600; }}
+QCalendarWidget QToolButton:hover {{ background: #EEF0F3; }}
+QCalendarWidget QAbstractItemView {{ selection-background-color: {ACCENT}; selection-color: white; outline: none; }}
+#qt_calendar_navigationbar {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
+QPushButton#warnlink {{ border: none; background: transparent; color: {WARN}; padding: 4px 4px; }}
+QPushButton#warnlink:hover {{ text-decoration: underline; }}
+QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px; }}
+QMenu::item {{ padding: 7px 18px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {ACCENT_SOFT}; color: {TEXT}; }}
 QProgressBar {{ background: #E4E8ED; border: none; border-radius: 5px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 5px; }}
 QTreeWidget {{ border: none; background: {PANEL}; }}
@@ -111,6 +139,7 @@ ICONS = {
     "shield": '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/>'
               '<path d="M8.5 12l2.5 2.5 4.5-5"/>',
     "chev": '<path d="M9 6l6 6-6 6"/>',
+    "chev-left": '<path d="M15 6l-6 6 6 6"/>',
     "drop": '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/>',
     "edit": '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
