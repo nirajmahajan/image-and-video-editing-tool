@@ -85,6 +85,7 @@ def test_old_tool_frame_detected(fixtures_dir):
 
 
 def test_old_tool_frame_reads_only_the_borders():
+    old_tool_frame(np.full((300, 400, 3), 30000, np.uint16))  # numpy imports numpy.ma on the first percentile
     deep = np.full((4000, 6000, 3), 30000, np.uint16)
     assert allocated_peak(lambda: old_tool_frame(deep)) < deep.nbytes / 20
 

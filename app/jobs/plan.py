@@ -140,13 +140,13 @@ def keepable(settings: Settings, p: Probe) -> bool:
     return not (settings.remove_gps and p.motion_video)
 
 
-def _disk_free(path: Path) -> int:
+def free_space(path: Path) -> int:
     existing = next(p for p in (path, *path.parents) if p.exists())
     return shutil.disk_usage(existing).free
 
 
 def plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
-               disk_free: Callable[[Path], int] = _disk_free) -> Batch:
+               disk_free: Callable[[Path], int] = free_space) -> Batch:
     return plan_scan(scan_inputs(inputs, settings.out_root, et), settings, overrides, et, app_dir,
                      disk_free=disk_free)
 
@@ -174,7 +174,7 @@ def scan_inputs(inputs: list[Path], out_root: Path | None, et: ExifTool,
 
 
 def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
-              digests: Mapping[Path, str] | None = None, disk_free: Callable[[Path], int] = _disk_free) -> Batch:
+              digests: Mapping[Path, str] | None = None, disk_free: Callable[[Path], int] = free_space) -> Batch:
     if _out_root(settings.out_root, scan.base or scan.roots[0], list(scan.roots)) != scan.out_root:
         raise PlanError("Scan again: the output folder changed")
     shots, others = resolve_shots(scan, settings, overrides, et, app_dir, digests)
@@ -203,7 +203,7 @@ def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool
             skipped.append((job.src, ALREADY_PROCESSED))
             continue
         planned_photos.append(dataclasses.replace(job, dst=dst))
-        needed += _estimated_bytes(job, settings)
+        needed += estimated_bytes(job, settings)
     return Batch(tuple(planned_photos), tuple(planned_copies), tuple(skipped), scan.out_root, needed,
                  disk_free(scan.out_root))
 
@@ -289,14 +289,15 @@ def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: Exif
     """The photos with their date, place and stamp lines, and the other files with the reason they are copied.
 
     Photo overrides are keyed by the content hash of a shot's processed file, which stays the same whichever half
-    gives the pixels. A hash not given in `digests` is computed only when some photo override exists.
+    gives the pixels. Without `digests`, hashes are computed when some photo override exists; with them, the caller
+    has hashed every file an override could match, and a file missing from them has none.
     """
     probes = scan.probes
     pairs, others = _shots(probes, settings.use_raw)
     sidecars = _sidecars(probes)
     attached = {src: _sidecar_for(metadata_from, sidecars) for src, metadata_from in pairs}
     others = [(src, reason) for src, reason in others if src not in attached.values()]
-    keyed = any(fo.photo for fo in overrides.values())
+    keyed = digests is None and any(fo.photo for fo in overrides.values())
     known = digests or {}
     rows = []
     for src, metadata_from in pairs:
@@ -349,7 +350,8 @@ def _finished_check(job: PhotoJob, settings: Settings, et: ExifTool) -> Callable
     return check
 
 
-def _estimated_bytes(job: PhotoJob, settings: Settings) -> int:
+def estimated_bytes(job: PhotoJob, settings: Settings) -> int:
+    """A rough upper bound of the output's size, for the free-space warning."""
     p = job.probe
     steps = pixel_steps(settings, job.origin, job.stamp_lines)
     if keeps_bytes(settings, p, job.origin, steps) or not p.pixels:

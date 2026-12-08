@@ -19,7 +19,7 @@ from pathlib import Path
 
 import psutil
 
-from app.cli.main import DEFAULT_OWNER
+from app.core.settings import DEFAULT_OWNER
 from app.core.exiftool import ExifTool
 from app.core.places import empty_overrides
 from app.core.settings import Settings

@@ -15,14 +15,13 @@ from typing import Any
 from app.core.encode import GRID
 from app.core.exiftool import ExifTool
 from app.core.places import Overrides, content_hash, empty_overrides
-from app.core.settings import DATE_FORMATS, FrameStyle, Mode, Resize, Settings, StampStyle
+from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, FrameStyle, Mode, Resize, Settings, StampStyle
 from app.jobs.pipeline import FileResult
 from app.jobs.plan import MB, PlanError, plan_batch
 from app.jobs.report import write_report
 from app.jobs.scheduler import Progress, run_batch
 from app.tools import app_data_dir
 
-DEFAULT_OWNER = "© RVM"
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
 
