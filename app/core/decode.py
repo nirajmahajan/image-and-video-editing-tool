@@ -43,10 +43,16 @@ class DecodeError(Exception):
 
 def decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded:
     try:
-        raw = rawpy.imread(str(p.path))
+        with rawpy.imread(str(p.path)):  # reads only the header
+            pass
     except rawpy.LibRawError:
         return _decode_with_pillow(p, flatten_on)
-    with raw:
+    try:
+        data = p.path.read_bytes()
+    except OSError as e:
+        raise DecodeError("The file could not be read") from e
+    # LibRaw's Windows file reader does not report a truncated file; its memory reader does on every OS.
+    with rawpy.imread(io.BytesIO(data)) as raw:
         return _decode_raw(p, raw, flatten_on, always_develop)
 
 
