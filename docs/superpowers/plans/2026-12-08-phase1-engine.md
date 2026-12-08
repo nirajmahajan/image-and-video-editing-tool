@@ -360,7 +360,7 @@ tests/
 - Test: `tests/test_pipeline.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class PhotoResult` (`src`, `dst: Path | None`, `status: Literal["done", "passed", "skipped", "failed"]`, `mode: str` (the mode's value, or `"original kept"` when the output is the source file itself), `distance: float | None`, `bytes_in`, `bytes_out: int | None`, `date_source`, `place_source`, `warnings: tuple[str, ...]`); `process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> PhotoResult`. Writes to `dst.with_name(dst.name + ".part")`, then publishes without replacing anything; sets file created and modified times to the capture date. Never raises for one photo's failure: the result says `failed` with the reason.
+- Produces: `@dataclass(frozen=True) class FileResult` (renamed from `PhotoResult` in Task 15, since copies report through it too) (`src`, `dst: Path | None`, `status: Literal["done", "passed", "skipped", "failed"]`, `mode: str` (the mode's value, or `"original kept"` when the output is the source file itself), `distance: float | None`, `bytes_in`, `bytes_out: int | None`, `date_source`, `place_source`, `warnings: tuple[str, ...]`); `process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> PhotoResult`. Writes to `dst.with_name(dst.name + ".part")`, then publishes without replacing anything; sets file created and modified times to the capture date. Never raises for one photo's failure: the result says `failed` with the reason.
 
 - [x] **Step 1:** Tests: `test_b_to_b` (a Pixel DNG, then its output: identical SHA-256, status `passed`); `test_b_to_b_with_written_back_place`; `test_already_stamped_not_restamped`; `test_unchanged_no_pixel_change_copies_bytes` (and with a typed date only metadata changes and `ImageDataHash` stays equal); `test_auto_guard_keeps_small_saving_original`; `test_no_date_no_place_still_done`; `test_original_untouched`; `test_output_dated_by_capture`; `test_failure_leaves_no_part_file` (a truncated JPEG is reported and copied unchanged; a failure while writing metadata leaves nothing); `test_gain_map_dropped_and_reported`; `test_motion_photo_keeps_video`; `test_unreadable_raw_uses_preview`; `test_unicode_paths_end_to_end`; `test_place_written_back_and_gps_removed` (Auto and Unchanged); `test_lossless_png_output`; `test_noise_below_pass_mark_reported`.
 - [x] **Step 2–4:** Fail, implement, pass. Commit: "Added the per-photo pipeline".
@@ -382,17 +382,18 @@ tests/
 - Test: `tests/test_scheduler.py`, `tests/test_report.py`
 
 **Interfaces:**
-- Produces: `estimate_bytes(pixels: int) -> int` (`200_000_000 + 45 * pixels`); `@dataclass(frozen=True) class Progress` (`done`, `total`, `current: tuple[Path, ...]`, `eta_s: float | None`); `run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress], None], cancel: threading.Event, available_ram: Callable[[], int] = psutil-based, cores: int = os.cpu_count()) -> list[PhotoResult]`; `write_report(results, copies, skipped, out_root) -> Path`.
+- Produces: `estimate_bytes(pixels: int) -> int` (`200_000_000 + 45 * pixels`); `admits(running: list[int], candidate: int, available: int) -> bool` (60% of available RAM; with nothing running any photo starts); `@dataclass(frozen=True) class Progress` (`done`, `total`, `current: tuple[Path, ...]`, `eta_s: float | None`); `run_batch(batch: Batch, settings: Settings, on_progress: Callable[[Progress], None], cancel: threading.Event, available_ram: Callable[[], int] = psutil-based, cores: int | None = os.cpu_count(), work=process_photo) -> list[FileResult]` (copies first, then photos; copies report with mode `"copied"` and their reason as the warning); `write_report(results, skipped, out_root) -> Path`.
 
-- [ ] **Step 1:** Tests:
-  - `test_budget_respected`: with `available_ram` fixed at 4 GB × 0.5 and a mix of 12/24/45 MP jobs, the sum of running estimates never exceeds 60% of available (recorded by a fake worker).
-  - `test_big_photo_runs_alone`.
-  - `test_backs_off_when_ram_drops`.
-  - `test_cancel_stops_cleanly`: no `.part` files remain and finished outputs are complete.
-  - `test_workers_below_normal_priority`.
-  - `test_resume_skips_finished`.
-  - `test_report_columns`: `report.csv` has source, output, status, mode, distance, sizes, date source, place source, warnings.
-- [ ] **Step 2–4:** Fail, implement (`ProcessPoolExecutor` with spawn context, one `ExifTool` per worker via initializer), pass. Commit: "Added the memory-aware scheduler and report".
+- [x] **Step 1:** Tests: `test_budget_respected` (8 GB available, 12/24/45 MP mix: running estimates stay under 60% whenever more than one runs, and more than one does run); `test_big_photo_runs_alone`; `test_backs_off_when_ram_drops`; `test_crashed_worker_retried_alone_then_failed`; `test_workers_below_normal_priority`; `test_copies_run_first`; `test_cancel_stops_cleanly` (no `.part` files; finished outputs decode completely); `test_resume_skips_finished`; `test_report_columns`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added the memory-aware scheduler and report".
+
+  Decisions:
+  - Photos start in batch order; when the next one does not fit the memory budget, the scheduler waits rather than skipping ahead, so a big photo is never starved and runs alone. Available RAM is read again before every start.
+  - Cancel lets running photos finish (each writes through `.part` and publishes whole) and starts nothing new; killing workers mid-photo would gain seconds and risk half-written ExifTool temp files.
+  - A worker process that dies (a native crash, or the system killing it) takes the pool down: every photo that was running is retried once by itself in a fresh pool, and a photo that kills its worker again is reported as failed. The batch goes on.
+  - One ExifTool per worker, started by the pool initializer and closed at exit; workers run at below-normal priority (Windows priority class, nice 10 elsewhere, never raised).
+  - The ETA is pixels left divided by pixels finished per second so far.
+  - `report.csv` is UTF-8 with a byte-order mark so Excel on Windows shows non-Latin names; an earlier run's report is kept and the new one is numbered `report (2).csv`. Skipped files are rows with status `skipped`.
 
 ### Task 16: Command line and Phase 1 exit check
 

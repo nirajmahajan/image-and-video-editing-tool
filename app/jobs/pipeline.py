@@ -34,7 +34,9 @@ BELOW_PASS_MARK = "below the pass mark even at the finest quality step"
 
 
 @dataclass(frozen=True)
-class PhotoResult:
+class FileResult:
+    """What happened to one file of the batch: a processed photo, a copy (mode "copied") or a skip."""
+
     src: Path
     dst: Path | None
     status: Status
@@ -47,13 +49,13 @@ class PhotoResult:
     warnings: tuple[str, ...]
 
 
-def process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> PhotoResult:
+def process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> FileResult:
     """Writes `job.dst` through `job.dst.part`; the source is only read. A failure leaves no partial file."""
     warnings: list[str] = []
 
-    def result(status: Status, mode: str, distance: float | None = None, dst: Path | None = None) -> PhotoResult:
+    def result(status: Status, mode: str, distance: float | None = None, dst: Path | None = None) -> FileResult:
         out = dst if status == "failed" else job.dst
-        return PhotoResult(job.src, out, status, mode, distance, job.src.stat().st_size,
+        return FileResult(job.src, out, status, mode, distance, job.src.stat().st_size,
                            out.stat().st_size if out else None, job.date.source if job.date else None,
                            job.place.source.value if job.place else None, tuple(dict.fromkeys(warnings)))
 
