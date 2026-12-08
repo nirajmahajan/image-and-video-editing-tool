@@ -41,6 +41,10 @@ def load_text_shaping() -> None:
     ctypes.CDLL(str(_NATIVE / ("fribidi.dll" if _WINDOWS else "libfribidi.dylib")), mode=ctypes.RTLD_GLOBAL)
 
 
+def exiftool_config() -> Path:
+    return BASE / "app" / "core" / "ivet.config"
+
+
 def exiftool_tag_rules() -> Path:
     return _VENDOR / "exiftool" / "tag_rules.json"
 

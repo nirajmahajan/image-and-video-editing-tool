@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import IO, Any
 
-from app.tools import exiftool_cmd
+from app.tools import exiftool_cmd, exiftool_config
 
 READ_ARGS = ("-j", "-G1", "-a", "-n", "-struct", "-charset", "iptc=UTF8")
 _SUMMARY = re.compile(r"\d+ (image files|files|directories) ")
@@ -39,7 +39,7 @@ def _pump(stream: IO[bytes], lines: queue.Queue[bytes]) -> None:
 
 class ExifTool:
     def __init__(self, config: Path | None = None) -> None:
-        self._config = config
+        self._config = config or exiftool_config()
         self._proc: subprocess.Popen[bytes] | None = None
         self._counter = itertools.count(1)
         self._lock = threading.Lock()

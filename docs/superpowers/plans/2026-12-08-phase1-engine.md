@@ -306,14 +306,19 @@ tests/
 ### Task 12: Fingerprint and own-output detection
 
 **Files:**
-- Create: `app/core/fingerprint.py`, `app/core/ivet.config` (ExifTool config defining `XMP-ivet`)
+- Create: `app/core/fingerprint.py`, `app/core/ivet.config` (ExifTool config defining `XMP-ivet`; every `ExifTool()` session loads it)
 - Test: `tests/test_fingerprint.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class Fingerprint`: `app_version`, `settings_hash`, `steps: tuple[str, ...]`, `image_hash`; `tag_args(fp: Fingerprint) -> list[str]`; `read_fingerprint(p: Probe) -> Fingerprint | None`; `image_hash(et: ExifTool, path: Path) -> str`; `class Origin(StrEnum)`: `NEW, OURS_SAME, OURS_OTHER, OURS_UNTAGGED, OLD_TOOL`; `origin(et, p: Probe, current_hash: str) -> Origin`.
+- Produces: `@dataclass(frozen=True) class Fingerprint`: `app_version`, `settings_hash`, `steps: tuple[str, ...]`, `image_hash`, method `tag_values() -> dict[str, str]` (for `write_metadata(extra=...)`); `read_fingerprint(tags: Mapping) -> Fingerprint | None` (pass `probe.tags`); `image_hash(et: ExifTool, path: Path) -> str`; `class Origin(StrEnum)`: `NEW, OURS_SAME, OURS_OTHER, OURS_UNTAGGED, OLD_TOOL`; `origin(et, p: Probe, current_hash: str) -> Origin` (never `OLD_TOOL`); `grid_step(path) -> int | None`; `old_tool_frame(pixels: np.ndarray) -> bool` (the pipeline calls it after decoding and sets `OLD_TOOL`).
 
-- [ ] **Step 1:** Tests: `test_tag_roundtrip`; `test_image_hash_ignores_metadata_edits`; `test_ours_same_passes_through` (B → B byte-identical through the full pipeline is in Task 14); `test_untagged_detected_by_tables`; `test_old_tool_frame_detected` and `test_plain_photo_not_old_tool`.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added output fingerprints".
+- [x] **Step 1:** Tests: `test_tag_roundtrip`; `test_image_hash_ignores_metadata_edits`; `test_ours_same_passes_through` (B → B byte-identical through the full pipeline is in Task 14); `test_untagged_detected_by_tables` (first, middle and last step, colour and grey); `test_other_files_are_new`; `test_grid_tables_distinct_and_independent_of_the_image`; `test_old_tool_frame_detected` and `test_plain_photo_not_old_tool`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added output fingerprints".
+
+  Decisions:
+  - A file with our tag whose image hash no longer matches (edited in another program) is `OURS_OTHER`, not new: it still carries our stamp and frame, and a photo is never stamped twice. Only a matching hash with the same settings passes through.
+  - The old tool's frame needs pixels, so it is checked after decoding rather than at planning time. The band width is solved from the framed size (`(min(w, h) − 4x) // 300 + 2 = x`), and the bands are judged by percentiles to allow for JPEG ringing.
+  - Grid tables are computed once per process by encoding a 16×16 colour and grey image at every step.
 
 ### Task 13: Batch planning
 
