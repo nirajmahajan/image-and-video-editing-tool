@@ -143,7 +143,8 @@ def _decode_jpeg(data: bytes) -> np.ndarray:
 
 def _scoring_space(pixels: np.ndarray, icc: bytes | None) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
     """8-bit sRGB reference, and the conversion that puts a decoded candidate in the same space."""
-    transform = None if icc is None or pixels.ndim == 2 or not _differs_from_srgb(icc) else _to_srgb(icc)
+    wide = icc is not None and pixels.ndim == 3 and icc_profiles.differs_from_srgb(icc)
+    transform = icc_profiles.to_srgb(icc) if wide else None  # type: ignore[arg-type]
 
     def convert(a: np.ndarray) -> np.ndarray:
         if a.dtype == np.uint8 and a.ndim == 3 and transform is None:
@@ -159,22 +160,6 @@ def _scoring_space(pixels: np.ndarray, icc: bytes | None) -> tuple[np.ndarray, C
         return out
 
     return convert(pixels), convert
-
-
-@cache
-def _to_srgb(icc: bytes) -> ImageCms.ImageCmsTransform:
-    src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
-    dst = ImageCms.ImageCmsProfile(io.BytesIO(icc_profiles.SRGB_ICC))
-    return ImageCms.buildTransform(src, dst, "RGB", "RGB")
-
-
-@cache
-def _differs_from_srgb(icc: bytes) -> bool:
-    """True when 4,096 colours spread over the cube move by more than one level on the way to sRGB."""
-    levels = np.linspace(0, 255, 16).round().astype(np.uint8)
-    cube = np.stack(np.meshgrid(levels, levels, levels, indexing="ij"), -1).reshape(64, 64, 3)
-    moved = np.asarray(ImageCms.applyTransform(Image.fromarray(cube), _to_srgb(icc))).astype(int) - cube
-    return bool(np.abs(moved).max() > 1)
 
 
 def png(pixels: np.ndarray, icc: bytes | None) -> bytes:

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import struct
 from dataclasses import dataclass
+from functools import cache
 
 import numpy as np
+from PIL import Image, ImageCms
 
 _D50 = np.array([0.9642, 1.0, 0.8249])
 _BRADFORD = np.array(
@@ -137,3 +140,19 @@ def nclx_profile(color_primaries: int, transfer_characteristics: int) -> bytes |
     if curve is SRGB_CURVE and primaries is DISPLAY_P3:
         return DISPLAY_P3_ICC
     return rgb_profile(f"{primaries_name}, {curve_name} transfer (built in)", primaries, curve)
+
+
+@cache
+def to_srgb(icc: bytes) -> ImageCms.ImageCmsTransform:
+    src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+    dst = ImageCms.ImageCmsProfile(io.BytesIO(SRGB_ICC))
+    return ImageCms.buildTransform(src, dst, "RGB", "RGB")
+
+
+@cache
+def differs_from_srgb(icc: bytes) -> bool:
+    """True when 4,096 colours spread over the cube move by more than one level on the way to sRGB."""
+    levels = np.linspace(0, 255, 16).round().astype(np.uint8)
+    cube = np.stack(np.meshgrid(levels, levels, levels, indexing="ij"), -1).reshape(64, 64, 3)
+    moved = np.asarray(ImageCms.applyTransform(Image.fromarray(cube), to_srgb(icc))).astype(int) - cube
+    return bool(np.abs(moved).max() > 1)

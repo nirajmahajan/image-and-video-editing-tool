@@ -119,17 +119,53 @@ def _embedded_preview(raw: rawpy.RawPy) -> Image.Image | None:
         return None
 
 
-def _from_preview(p: Probe, preview: Image.Image, sizes: rawpy.ImageSizes, flatten_on: tuple[int, int, int],
-                  raw_preview_used: bool) -> Decoded:
+def _preview_orientation(preview: Image.Image, sizes: rawpy.ImageSizes) -> int:
     """The preview follows the raw's orientation unless the raw has none or the preview is stored turned."""
     raw_orientation = _FLIP_TO_ORIENTATION.get(sizes.flip, 1)
     stored_turned = (preview.width > preview.height) != (sizes.width > sizes.height)
     if raw_orientation == 1 or (raw_orientation in _SIDEWAYS and stored_turned):
-        orientation = preview.getexif().get(_ORIENTATION_TAG, 1)
-    else:
-        orientation = raw_orientation
+        return int(preview.getexif().get(_ORIENTATION_TAG, 1))
+    return raw_orientation
+
+
+def _from_preview(p: Probe, preview: Image.Image, sizes: rawpy.ImageSizes, flatten_on: tuple[int, int, int],
+                  raw_preview_used: bool) -> Decoded:
+    orientation = _preview_orientation(preview, sizes)
     how = "raw preview (raw data unreadable)" if raw_preview_used else "raw preview"
     return _from_image(preview, p, flatten_on, how, orientation, raw_preview_used)
+
+
+def small(path: Path, size: int) -> tuple[np.ndarray, bytes | None]:
+    """Upright 8-bit pixels at most `size` on the long edge, and their profile, decoded the quickest way.
+
+    A raw gives its embedded preview, or is developed at half size; a JPEG is decoded at a reduced scale.
+    """
+    try:
+        if _libraw_opens(path):
+            with rawpy.imread(str(path)) as raw:
+                preview = _embedded_preview(raw)
+                if preview is None:  # LibRaw turns the developed raw upright itself
+                    rgb = raw.postprocess(half_size=True, use_camera_wb=True, output_bps=8,
+                                          output_color=rawpy.ColorSpace.sRGB, gamma=(2.4, 12.92))
+                    return _shrunk(Image.fromarray(rgb), size, 1)
+                return _shrunk(preview, size, _preview_orientation(preview, raw.sizes))
+        with Image.open(path) as im:
+            im.draft("RGB", (size, size))
+            return _shrunk(im, size, int(im.getexif().get(_ORIENTATION_TAG, 1)))
+    except (rawpy.LibRawError, OSError, SyntaxError, ValueError) as e:
+        raise DecodeError("Not an image this app can read") from e
+
+
+def _shrunk(im: Image.Image, size: int, orientation: int) -> tuple[np.ndarray, bytes | None]:
+    profile = im.info.get("icc_profile") or None
+    nclx = im.info.get("nclx_profile")
+    im, profile = _to_output_mode(im, profile, (255, 255, 255))
+    if im.mode not in ("RGB", "L"):
+        im = Image.fromarray((np.clip(np.asarray(im), 0, 65535) >> 8).astype(np.uint8))
+    if profile is None and nclx and im.mode == "RGB":
+        profile = icc.nclx_profile(nclx["color_primaries"], nclx["transfer_characteristics"])
+    im.thumbnail((size, size), Image.Resampling.LANCZOS)
+    return np.ascontiguousarray(_upright(np.asarray(im), orientation)), profile
 
 
 def _from_image(im: Image.Image, p: Probe, flatten_on: tuple[int, int, int], how: str,

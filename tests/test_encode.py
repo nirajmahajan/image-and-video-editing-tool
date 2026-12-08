@@ -9,7 +9,8 @@ import pytest
 import rawpy
 from PIL import Image
 
-from app.core.encode import GRID, ONE, Mode, _differs_from_srgb, _scoring_space, encode, png, tiles
+from app.core.encode import GRID, ONE, Mode, _scoring_space, encode, png, tiles
+from app.core.icc import differs_from_srgb
 from tests.conftest import allocated_peak
 from app.core.icc import ADOBE_RGB_ICC, DISPLAY_P3_ICC, SRGB_ICC
 
@@ -87,8 +88,8 @@ def test_target_size_fits():
 
 
 def test_wide_gamut_scored_in_srgb():
-    assert _differs_from_srgb(DISPLAY_P3_ICC) and _differs_from_srgb(ADOBE_RGB_ICC)
-    assert not _differs_from_srgb(SRGB_ICC)
+    assert differs_from_srgb(DISPLAY_P3_ICC) and differs_from_srgb(ADOBE_RGB_ICC)
+    assert not differs_from_srgb(SRGB_ICC)
     out = encode(scene(1100, 800), DISPLAY_P3_ICC, Mode.AUTO)
     with Image.open(io.BytesIO(out.data)) as im:
         assert im.info["icc_profile"] == DISPLAY_P3_ICC
