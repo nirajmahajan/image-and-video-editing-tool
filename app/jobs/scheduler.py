@@ -23,7 +23,7 @@ from app.core.settings import Settings
 from app.jobs.pipeline import FileResult, process_photo
 from app.jobs.plan import Batch, CopyJob, PhotoJob
 
-BASE_BYTES, BYTES_PER_PIXEL = 200_000_000, 45  # phase 0's upper bound for decode plus Auto
+BASE_BYTES, BYTES_PER_PIXEL = 320_000_000, 40  # bounds tools/measure.py: ~280 MB a worker, up to 35 B/px
 RAM_SHARE = 0.6
 CRASHED = "the worker process stopped unexpectedly, twice"
 Work = Callable[[PhotoJob, Settings, ExifTool], FileResult]

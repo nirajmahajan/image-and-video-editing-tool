@@ -43,6 +43,7 @@ jobs:
       - run: uv run --no-sync python native/build.py
       - run: uv run --no-sync python tools/fetch.py
       - run: uv run --no-sync pytest -q -n 2 --junitxml=junit.xml
+      - run: uv run --no-sync python tools/measure.py
 
       - if: failure() && hashFiles('junit.xml') != ''
         run: uv run --no-sync python tools/ci_annotate.py junit.xml
