@@ -1,4 +1,4 @@
-"""Starts the Photos workspace window."""
+"""Starts the app window."""
 
 from __future__ import annotations
 
@@ -41,9 +41,8 @@ def main() -> int:
     else:
         window.resize(*START_SIZE)
         window.show()
-    # Folders or photos dropped on the app's icon, or opened with it, arrive as arguments.
-    if named := [Path(a) for a in app.arguments()[1:] if Path(a).exists()]:
-        window.add_inputs(named)
+    # Folders, photos or videos dropped on the app's icon, or opened with it, arrive as arguments.
+    window.open_paths([Path(a) for a in app.arguments()[1:] if Path(a).exists()])
     try:
         return app.exec()
     finally:

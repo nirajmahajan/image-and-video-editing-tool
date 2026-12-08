@@ -45,6 +45,14 @@ def test_videos_tab_switches_workspace_and_hides_the_photo_preset(window):
     assert window.workspaces.currentIndex() == 0 and not window.preset.isHidden()
 
 
+def test_videos_opened_with_the_app_go_to_videos_and_the_rest_to_photos(window, root, videos):
+    window.open_paths([videos.main, root])
+    assert window.workspaces.currentWidget() is window.videos
+    assert [c.src for c in window.videos.clips()] == [videos.main]
+    wait_until(lambda: settled(window))
+    assert window.inputs == [root.resolve()]
+
+
 def test_add_folder_scans_and_shows_count(window, root):
     window.add_inputs([root])
     wait_until(lambda: settled(window))

@@ -23,7 +23,7 @@ from app.ui.settings_panel import SettingsPanel
 from app.ui.sources import SourcesPanel, count_text, duration_text, size_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
 from app.ui.views import PhotosPanel
-from app.ui.videos import VideosWorkspace
+from app.ui.videos import VIDEO_SUFFIXES, VideosWorkspace
 from app.ui.workers import BatchWorker, Change, PreviewWorker, SessionWorker, ThumbLoader, VideoWorker
 from app.workspace.groups import source_groups
 from app.workspace.prefs import PRESETS, preset_changed
@@ -126,6 +126,16 @@ class MainWindow(QWidget):
                         self.preset_label, self.preset, spacing=18, margins=(20, 0, 16, 0)), "topbar")
         bar.setFixedHeight(54)
         return bar
+
+    def open_paths(self, paths: Sequence[Path]) -> None:
+        """Video files go to Videos, which is then shown; folders and everything else go to Photos."""
+        videos = [p for p in paths if p.is_file() and p.suffix.lower() in VIDEO_SUFFIXES]
+        if others := [p for p in paths if p not in videos]:
+            self.add_inputs(others)
+        if videos:
+            self.show_workspace(1)
+            assert self.videos is not None
+            self.videos.add_videos_from(videos)
 
     def show_workspace(self, index: int) -> None:
         """0 is Photos, 1 is Videos."""
