@@ -55,6 +55,34 @@ class Probe:
     def pixels(self) -> int:
         return (self.width or 0) * (self.height or 0)
 
+    @classmethod
+    def from_tags(cls, path: Path, t: Mapping[str, Any]) -> Probe:
+        size = str(t.get("Composite:ImageSize", "")).replace("x", " ").split()
+        width, height = (int(float(size[0])), int(float(size[1]))) if len(size) == 2 else (None, None)
+        lat, lon = _number(t.get("Composite:GPSLatitude")), _number(t.get("Composite:GPSLongitude"))
+        semantics = [item.get("Semantic") for item in container_items(t)]
+        aux_mpf = [v for k, v in t.items() if k.startswith("MPImage") and k.endswith(":MPImageType")
+                   and not k.startswith("MPImage1:")]
+        orientation = t.get("IFD0:Orientation")
+        return cls(
+            path=path,
+            file_type=t.get("File:FileType"),
+            mime=t.get("File:MIMEType"),
+            width=width,
+            height=height,
+            orientation=int(orientation) if isinstance(orientation, int | float) else None,
+            animated=(_number(t.get("GIF:FrameCount")) or 1) > 1
+            or (_number(t.get("PNG:AnimationFrames")) or 1) > 1
+            or "RIFF:Duration" in t,
+            gps=(lat, lon) if lat is not None and lon is not None else None,
+            has_icc="ICC_Profile:ProfileDescription" in t or "ICC-header:ProfileClass" in t,
+            interop_index=t.get("InteropIFD:InteropIndex"),
+            motion_video="MotionPhoto" in semantics or t.get("XMP-GCamera:MicroVideo") == 1,
+            gain_map="GainMap" in semantics or "XMP-hdrgm:Version" in t or 0 in aux_mpf,
+            has_iptc=any(k.startswith("IPTC:") for k in t),
+            tags=t,
+        )
+
 
 def _as_list(value: Any) -> list[Any]:
     if value is None:
@@ -72,40 +100,12 @@ def container_items(tags: Mapping[str, Any]) -> list[dict[str, Any]]:
             if isinstance(d, dict) and isinstance(d.get("Item"), dict)]
 
 
-def _from_tags(path: Path, t: Mapping[str, Any]) -> Probe:
-    size = str(t.get("Composite:ImageSize", "")).replace("x", " ").split()
-    width, height = (int(float(size[0])), int(float(size[1]))) if len(size) == 2 else (None, None)
-    lat, lon = _number(t.get("Composite:GPSLatitude")), _number(t.get("Composite:GPSLongitude"))
-    semantics = [item.get("Semantic") for item in container_items(t)]
-    aux_mpf = [v for k, v in t.items() if k.startswith("MPImage") and k.endswith(":MPImageType")
-               and not k.startswith("MPImage1:")]
-    orientation = t.get("IFD0:Orientation")
-    return Probe(
-        path=path,
-        file_type=t.get("File:FileType"),
-        mime=t.get("File:MIMEType"),
-        width=width,
-        height=height,
-        orientation=int(orientation) if isinstance(orientation, int | float) else None,
-        animated=(_number(t.get("GIF:FrameCount")) or 1) > 1
-        or (_number(t.get("PNG:AnimationFrames")) or 1) > 1
-        or "RIFF:Duration" in t,
-        gps=(lat, lon) if lat is not None and lon is not None else None,
-        has_icc="ICC_Profile:ProfileDescription" in t or "ICC-header:ProfileClass" in t,
-        interop_index=t.get("InteropIFD:InteropIndex"),
-        motion_video="MotionPhoto" in semantics or t.get("XMP-GCamera:MicroVideo") == 1,
-        gain_map="GainMap" in semantics or "XMP-hdrgm:Version" in t or 0 in aux_mpf,
-        has_iptc=any(k.startswith("IPTC:") for k in t),
-        tags=t,
-    )
-
-
 def probe_many(et: ExifTool, paths: list[Path], extra_tags: tuple[str, ...] = ()) -> list[Probe]:
     probes: list[Probe] = []
     for start in range(0, len(paths), _BATCH):
         chunk = paths[start : start + _BATCH]
         for path, tags in zip(chunk, et.read_many(chunk, *PROBE_TAGS, *extra_tags), strict=True):
-            probes.append(_from_tags(path, tags))
+            probes.append(Probe.from_tags(path, tags))
     return probes
 
 
