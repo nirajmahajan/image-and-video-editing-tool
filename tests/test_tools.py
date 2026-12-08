@@ -33,3 +33,9 @@ def test_fonts_and_geo_present():
 def test_both_windows_ssimu2_builds_load():
     for name in ("ssimu2.dll", "ssimu2_v3.dll"):
         ctypes.CDLL(str(native_lib("ssimu2").with_name(name)))
+
+
+def test_complex_script_shaping_available():
+    from PIL import features
+
+    assert features.check("raqm")

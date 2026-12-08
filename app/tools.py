@@ -36,6 +36,11 @@ def native_lib(name: Literal["jpegliwrap", "ssimu2"]) -> Path:
     return _NATIVE / f"{name}.dll"
 
 
+def load_text_shaping() -> None:
+    """Preloads the bundled FriBiDi, which Pillow looks up by name once, when PIL.ImageFont is first imported."""
+    ctypes.CDLL(str(_NATIVE / ("fribidi.dll" if _WINDOWS else "libfribidi.dylib")), mode=ctypes.RTLD_GLOBAL)
+
+
 def font_dir() -> Path:
     return _VENDOR / "fonts"
 
