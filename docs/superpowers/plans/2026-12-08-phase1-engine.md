@@ -85,15 +85,15 @@ tests/
 - Produces: `app.tools.exiftool_cmd() -> list[str]` (`[exe]` on Windows, `["/usr/bin/perl", script]` on macOS); `app.tools.native_lib(name: Literal["jpegliwrap", "ssimu2"]) -> Path`; `app.tools.font_dir() -> Path`; `app.tools.geo_dir() -> Path`; `app.tools.BASE: Path` (`sys._MEIPASS` when frozen, else the repo root).
 
 - [x] **Step 1:** Write `pyproject.toml` (requires-python `==3.13.*`; deps Pillow 13.0.0, pillow-heif 1.9.0, rawpy 0.28.0, numpy 2.5.5, psutil 7.2.2, fonttools; dev: pytest, ziglang 0.17.1, cmake, ninja) and `uv lock`. Rewrite `.gitignore`: `.venv/`, `__pycache__/`, `build/`, `dist/`, `app/_native/`, `app/_vendor/`, `tests/.cache/`.
-- [ ] **Step 2:** Copy `native/` from the spike, with one change in `jw_encode`: the row pointer is a plain `JSAMPROW rows[1]`, so no object with a destructor lives across `setjmp` and `longjmp` (done). `native/build.py` builds `jpegliwrap` (macOS: clang + Ninja, arm64; Windows: Visual Studio generator, `-A x64`, Release, `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` so the DLL carries its own C++ runtime; after building, `build.py` runs `dumpbin /dependents` and fails if any `MSVCP*` or `VCRUNTIME*` import remains) from a jpegli clone at `c7d342c25d3587ac0110c915989ad94f414b6c8d` with submodules `third_party/highway`, `third_party/libjpeg-turbo`, `third_party/skcms`, and fssimu2 at `9883fc89c5bd2c647abe788fa29e44247d9f69d3` with `python -m ziglang build-lib -dynamic -O ReleaseFast src/c_abi.zig -lc` (`-mcpu=baseline` on macOS; on Windows two builds, `-target x86_64-windows-gnu -mcpu=x86_64` as `ssimu2.dll` and `-mcpu=x86_64_v3` as `ssimu2_v3.dll`). Output: `app/_native/`.
-- [ ] **Step 3:** `tools/fetch.py` downloads, checks SHA-256 and unpacks into `app/_vendor/`: ExifTool 13.66 (macOS tarball `be9c8de5…3acc`; Windows zip `b9c8cefa…788c`, renaming `exiftool(-k).exe` to `exiftool.exe`), `Geolocation500-20261203.zip` from exiftool.org, and Noto Sans + Noto Sans Devanagari (regular and bold) from the notofonts GitHub releases. Record every URL and hash in the script.
-- [ ] **Step 4:** Write `tests/test_tools.py`:
+- [x] **Step 2:** Copy `native/` from the spike, with one change in `jw_encode`: the row pointer is a plain `JSAMPROW rows[1]`, so no object with a destructor lives across `setjmp` and `longjmp` (done). `native/build.py` builds `jpegliwrap` (macOS: clang + Ninja, arm64; Windows: Visual Studio generator, `-A x64`, Release, `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` so the DLL carries its own C++ runtime; after building, `build.py` runs `dumpbin /dependents` and fails if any `MSVCP*` or `VCRUNTIME*` import remains) from a jpegli clone at `c7d342c25d3587ac0110c915989ad94f414b6c8d` with submodules `third_party/highway`, `third_party/libjpeg-turbo`, `third_party/skcms`, and fssimu2 at `9883fc89c5bd2c647abe788fa29e44247d9f69d3` with `python -m ziglang build-lib -dynamic -O ReleaseFast src/c_abi.zig -lc` (`-mcpu=baseline` on macOS; on Windows two builds, `-target x86_64-windows-gnu -mcpu=x86_64` as `ssimu2.dll` and `-mcpu=x86_64_v3` as `ssimu2_v3.dll`). Output: `app/_native/`.
+- [x] **Step 3:** `tools/fetch.py` downloads, checks SHA-256 and unpacks into `app/_vendor/`: ExifTool 13.66 (macOS tarball `be9c8de5…3acc`; Windows zip `b9c8cefa…788c`, renaming `exiftool(-k).exe` to `exiftool.exe`), `Geolocation500-20261203.zip` from exiftool.org, and Noto Sans + Noto Sans Devanagari (regular and bold) from the notofonts GitHub releases. Record every URL and hash in the script.
+- [x] **Step 4:** Write `tests/test_tools.py`:
   - `test_exiftool_runs`: `subprocess.run([*exiftool_cmd(), "-ver"])` prints `13.66`.
   - `test_native_libs_load`: `ctypes.CDLL(native_lib(n))` succeeds for both names.
   - `test_fonts_and_geo_present`: `font_dir()` holds the four `.ttf` files; `geo_dir()/"Geolocation.dat"` exists.
-- [ ] **Step 5:** Implement `app/tools.py`. On Windows with an x86-64-v3 CPU (AVX2 + FMA + BMI2, read through `IsProcessorFeaturePresent`), `native_lib("ssimu2")` returns `ssimu2_v3.dll`. Run `uv run --python 3.13 python native/build.py && .venv/bin/python tools/fetch.py && .venv/bin/python -m pytest tests/test_tools.py -q` → 3 passed.
-- [ ] **Step 6:** `.github/workflows/ci.yml`: on push and pull request, matrix `macos-latest`, `windows-latest`; set up uv, Python 3.13, MSVC (Windows); run `native/build.py`, `tools/fetch.py`, then `pytest -q -n 2`. Cache `tests/.cache/` keyed by `tests/fixtures/raws.json`.
-- [ ] **Step 7:** Commit: "Replaced the old tool with the Phase 1 project skeleton".
+- [x] **Step 5:** Implement `app/tools.py`. On Windows with an x86-64-v3 CPU (AVX2 + FMA + BMI2, read through `IsProcessorFeaturePresent`), `native_lib("ssimu2")` returns `ssimu2_v3.dll`. Run `uv run --python 3.13 python native/build.py && .venv/bin/python tools/fetch.py && .venv/bin/python -m pytest tests/test_tools.py -q` → 3 passed.
+- [x] **Step 6:** `.github/workflows/ci.yml`: on push and pull request, matrix `macos-latest`, `windows-latest`; set up uv, Python 3.13, MSVC (Windows); run `native/build.py`, `tools/fetch.py`, then `pytest -q -n 2`. Cache `tests/.cache/` keyed by `tests/fixtures/raws.json`.
+- [x] **Step 7:** Commit: "Replaced the old tool with the Phase 1 project skeleton".
 
 ### Task 2: Native bindings
 
@@ -105,16 +105,16 @@ tests/
 - Consumes: `app.tools.native_lib`
 - Produces: `jpegli_encode(pixels: np.ndarray, distance: float, icc: bytes | None) -> bytes` (H×W×3 or H×W, uint8 or uint16; settings fixed as in Global Constraints); `ssimulacra2(ref: np.ndarray, dist: np.ndarray) -> float` (H×W×3 uint8 sRGB, same shape); `NativeError(Exception)`.
 
-- [ ] **Step 1:** Tests:
+- [x] **Step 1:** Tests:
   - `test_encode_deterministic`: three encodes of one 1200×800 image at distance 1.0 are byte-identical.
   - `test_encode_embeds_icc`: `Image.open(BytesIO(out)).info["icc_profile"] == icc`.
   - `test_encode_is_444_baseline`: Pillow reports `layers == 3`, all sampling factors 1, and no progressive flag.
   - `test_encode_accepts_uint16_and_gray`: both return a decodable JPEG of the right size and mode.
   - `test_encode_rejects_bad_input`: a 4-channel array raises `NativeError`.
   - `test_ssimulacra2_identical_is_100` and `test_ssimulacra2_orders_quality`: score at distance 0.5 > score at distance 3.0.
-- [ ] **Step 2:** Run `pytest tests/test_native.py` → fails (module missing).
-- [ ] **Step 3:** Implement with ctypes argtypes for every function; pass `strides[0]` for row stride; free with `jw_free`.
-- [ ] **Step 4:** Run → 7 passed. Commit: "Added jpegli and fssimu2 bindings".
+- [x] **Step 2:** Run `pytest tests/test_native.py` → fails (module missing).
+- [x] **Step 3:** Implement with ctypes argtypes for every function; pass `strides[0]` for row stride; free with `jw_free`.
+- [x] **Step 4:** Run → 7 passed. Commit: "Added jpegli and fssimu2 bindings".
 
 ### Task 3: ExifTool session
 
@@ -125,13 +125,13 @@ tests/
 **Interfaces:**
 - Produces: `class ExifTool` (context manager) with `run(*args: str) -> str`, `read(path: Path, *tags: str) -> dict[str, Any]` (one file, `-j -G1 -a -n -struct`, keys `Group:Tag`), `read_many(paths: list[Path], *tags: str) -> list[dict]`, `last_minor_warnings: list[str]`; `ExifToolError(Exception)`. Arguments go through `-@ argfile` lines in UTF-8 with `-charset filename=UTF8`, so any path works. Windows: `CREATE_NO_WINDOW`.
 
-- [ ] **Step 1:** Tests:
+- [x] **Step 1:** Tests:
   - `test_read_returns_grouped_tags`: on a generated JPEG, `"ExifIFD:DateTimeOriginal"` is present.
   - `test_warning_raises`: `run("-XMP-Container:Directory=x", path)` raises `ExifToolError` whose message contains the warning.
   - `test_minor_warning_collected`: on the Canon CR3 sample, copying its tags succeeds and `last_minor_warnings` is non-empty.
   - `test_unicode_path_with_spaces`: a copy of a fixture at `tmp_path / "Pune – दिवाळी" / "IMG 1.jpg"` reads and writes correctly.
   - `test_session_reused`: 50 reads in one session start one process (`psutil` child count stays 1).
-- [ ] **Step 2:** Run → fails. **Step 3:** Implement with `-stay_open True -@ -`, `-echo4 {ready}` sentinels and `-execute{n}`; read stderr per call. **Step 4:** Run → 5 passed. Commit: "Added a persistent ExifTool session".
+- [x] **Step 2:** Run → fails. **Step 3:** Implement with `-stay_open True -@ -`, `-echo4 {ready}` sentinels and `-execute{n}`; read stderr per call. **Step 4:** Run → 5 passed. Commit: "Added a persistent ExifTool session".
 
 ### Task 4: Test fixtures
 
@@ -142,9 +142,9 @@ tests/
 **Interfaces:**
 - Produces: pytest session fixtures `fixtures_dir -> Path` (generated once into `tests/.cache/generated`, keyed by the generator's hash), `raw(name: str) -> Path` (downloads from `raws.json` into `tests/.cache/raw`, checks SHA-256), `et -> ExifTool` (session-scoped).
 
-- [ ] **Step 1:** Port the spike generator. Add what Phase 0 lacked: a JPEG XL file (only if Pillow reports a JXL plugin), an animated WebP, a 16-bit TIFF, an Ultra HDR gain-map JPEG (from the libultrahdr sample set, pinned by SHA in `raws.json`), a HEIC with `nclx` colour and no ICC, a JPEG with `InteropIndex=R03` and no ICC, an old-tool Classic-frame output (white band `min(w,h)//300 + 2` px, then black), a 12000×9000 JPEG, a raw + processed pair with the same base name, and an `.MOV` named like a photo.
-- [ ] **Step 2:** `raws.json`: the seven Phase 0 raws with raw.pixls.us URLs and SHA-256 (Pixel: `6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6`).
-- [ ] **Step 3:** `test_fixtures_have_intended_tags`: for each fixture, ExifTool reads the type, orientation and dates the manifest says. Run → passes. Commit: "Added generated fixtures and the raw cache".
+- [x] **Step 1:** Port the spike generator. Add what Phase 0 lacked: a JPEG XL file (only if Pillow reports a JXL plugin), an animated WebP, a 16-bit TIFF, an Ultra HDR gain-map JPEG (from the libultrahdr sample set, pinned by SHA in `raws.json`), a HEIC with `nclx` colour and no ICC, a JPEG with `InteropIndex=R03` and no ICC, an old-tool Classic-frame output (white band `min(w,h)//300 + 2` px, then black), a 12000×9000 JPEG, a raw + processed pair with the same base name, and an `.MOV` named like a photo.
+- [x] **Step 2:** `raws.json`: the seven Phase 0 raws with raw.pixls.us URLs and SHA-256 (Pixel: `6b921558944db5fdb4f1c63dc64919b6666ef700857a187e18500099c6e7c6c6`).
+- [x] **Step 3:** `test_fixtures_have_intended_tags`: for each fixture, ExifTool reads the type, orientation and dates the manifest says. Run → passes. Commit: "Added generated fixtures and the raw cache".
 
 ### Task 5: Probe and settings
 
@@ -158,8 +158,8 @@ tests/
   - `probe(et: ExifTool, path: Path) -> Probe` and `probe_many(et, paths) -> list[Probe]` (one ExifTool call per 200 files).
   - `@dataclass(frozen=True) class Settings` with every option of design §6.4–6.13 and the defaults it names, plus `StampStyle`, `FrameStyle` and `class Mode(StrEnum)` (used by layout and encode). Stamp-field values (owner, place, date, caption) are not settings: they live in `Overrides` (Task 7), whose session level holds the owner text; `settings_hash(s: Settings, stamp_lines: tuple[str, ...]) -> str` (SHA-256 of canonical JSON of the fields that change pixels or metadata, plus the photo's resolved stamp lines).
 
-- [ ] **Step 1:** Tests: `test_probe_types_by_content` (`not_an_image.jpg` → `file_type` not JPEG; `no_extension` → JPEG), `test_probe_gps_signs` (south/west references give negative values), `test_probe_motion_and_gain_map`, `test_probe_animated`, `test_settings_hash_stable_and_sensitive` (same → same hash; different stamp lines → different; output folder change → same).
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added probing and settings".
+- [x] **Step 1:** Tests: `test_probe_types_by_content` (`not_an_image.jpg` → `file_type` not JPEG; `no_extension` → JPEG), `test_probe_gps_signs` (south/west references give negative values), `test_probe_motion_and_gain_map`, `test_probe_animated`, `test_settings_hash_stable_and_sensitive` (same → same hash; different stamp lines → different; output folder change → same).
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added probing and settings".
 
 ### Task 6: Capture date
 
@@ -170,8 +170,8 @@ tests/
 **Interfaces:**
 - Produces: `@dataclass(frozen=True) class CaptureDate`: `value: datetime` (aware when an offset is recorded), `subsec: str | None`, `source: Literal["EXIF DateTimeOriginal", "XMP exif:DateTimeOriginal", "XMP photoshop:DateCreated", "IPTC DateCreated", "EXIF CreateDate", "typed"]`; `capture_date(p: Probe) -> CaptureDate | None`; `shift(d: CaptureDate, delta: timedelta) -> CaptureDate`; `format_date(d: CaptureDate, fmt: str) -> str` (formats `"8 Aug 2024"`, `"08/08/2024"`, `"8 August 2024"`).
 
-- [ ] **Step 1:** Tests, one per date fixture: each field alone gives its own source; `ModifyDate` alone gives `None`; all-different gives `DateTimeOriginal`; IPTC date + time combine; offset and sub-seconds carried; a malformed `0000:00:00 00:00:00` is skipped to the next field.
-- [ ] **Step 2–4:** Fail, implement with group-qualified keys (`ExifIFD:`/`IFD0:`, `XMP-exif:`, `XMP-photoshop:`, `IPTC:`), pass. Commit: "Added the capture-date chain".
+- [x] **Step 1:** Tests, one per date fixture: each field alone gives its own source; `ModifyDate` alone gives `None`; all-different gives `DateTimeOriginal`; IPTC date + time combine; offset and sub-seconds carried; a malformed `0000:00:00 00:00:00` is skipped to the next field.
+- [x] **Step 2–4:** Fail, implement with group-qualified keys (`ExifIFD:`/`IFD0:`, `XMP-exif:`, `XMP-photoshop:`, `IPTC:`), pass. Commit: "Added the capture-date chain".
 
 ### Task 7: Places
 
@@ -192,7 +192,7 @@ tests/
   - Helpers: `empty_overrides() -> Overrides`, `content_hash(path) -> str`, `file_place(p: Probe) -> Place | None`, `format_place(p: Place, home_country: str | None) -> str`.
   - `resolve_places(items: list[tuple[Path, str | None, Probe, CaptureDate | None]], overrides: Overrides, geo: Geolocator, online: OnlineGeocoder | None, home_country: str | None) -> dict[Path, Place | None]`.
 
-- [ ] **Step 1:** Tests:
+- [x] **Step 1:** Tests:
   - `test_lookup_prefers_populous`: 18.5204, 73.8567 → city "Pune", region "Maharashtra".
   - `test_ocean_gives_none`.
   - `test_override_order`: photo beats folder beats session beats file IPTC/XMP beats auto; the nearest folder up the tree wins.
@@ -202,7 +202,7 @@ tests/
   - `test_override_keyed_by_content`: renaming the file keeps its photo override.
   - `test_overrides_cover_other_fields`: a folder-level owner and a session caption resolve the same way as places.
   - `test_override_store_roundtrip`: saved overrides load back for the same input root and nothing is written inside it.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added place resolution".
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added place resolution".
 
 ### Task 8: Decode, orientation and colour
 
@@ -211,16 +211,21 @@ tests/
 - Test: `tests/test_decode.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class Decoded`: `pixels: np.ndarray` (upright, H×W×3 uint8 or uint16, or H×W), `icc: bytes` (always set; sRGB when the source had none), `how: str`, `raw_preview_used: bool`; `decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded`; `DecodeError(Exception)` with a user-facing reason.
+- Produces: `@dataclass(frozen=True) class Decoded`: `pixels: np.ndarray` (upright, read-only; H×W×3 uint8 or uint16, or H×W for gray), `icc: bytes | None` (None: the source had no profile, its pixels are sRGB and the output stays untagged), `how: str` (`"raw preview"`, `"raw developed"`, `"raw preview (raw data unreadable)"` or `"pillow <FORMAT>"`), `raw_preview_used: bool` (True only when the raw data could not be developed); `decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded`; `DecodeError(Exception)` with a user-facing `reason`. `app.core.icc.nclx_profile(color_primaries, transfer_characteristics) -> bytes | None`.
+- Decisions made while building it:
+  - LibRaw is tried on every file and rejects non-raws cleanly, so no format list routes files.
+  - A raw's embedded preview follows the raw's own orientation (LibRaw's flip); its own EXIF Orientation counts only when the raw has none or the preview is stored already turned. In all seven samples the two agree.
+  - Development uses the sRGB curve (`gamma=(2.4, 12.92)`) so the embedded sRGB profile describes it. X-Trans sensors keep LibRaw's full 3-pass demosaic (33 s for 24 MP on this Mac) because the 1-pass one is visibly softer.
+  - Pillow reads 16-bit RGB PNG and TIFF as 8-bit; only developed raws and 16-bit gray stay uint16.
+  - Gray with transparency is flattened onto the frame colour's luma and stays gray, so a gray profile stays valid.
 
-- [ ] **Step 1:** Tests:
-  - `test_orientation_upright` (parametrised over orientation fixtures and raws): the red-corner marker of the source ends at the visual bottom-right.
-  - `test_preview_rule`: Nikon, Canon and iPhone samples use the preview; Sony, Panasonic, Fujifilm and Pixel are developed; `always_develop=True` develops all.
-  - `test_p3_profile_kept`, `test_cmyk_converted`, `test_alpha_flattened_on_frame_colour`.
-  - `test_r03_gets_adobe_rgb` and `test_nclx_gets_icc`: the returned ICC describes Adobe RGB / the nclx primaries.
-  - `test_unreadable_reason`: `not_an_image.jpg` and `truncated.jpg` raise `DecodeError` with distinct reasons.
-  - `test_16bit_source_kept_16bit`: 16-bit PNG and developed raws return uint16.
-- [ ] **Step 2–4:** Fail, implement (rawpy first; preview when ≥ 90% of the raw's pixels; LibRaw `use_camera_wb=True, output_bps=16, output_color=sRGB`; Pillow + pillow-heif otherwise; `Image.MAX_IMAGE_PIXELS = None`), pass. Commit: "Added decoding".
+- [x] **Step 1:** Tests:
+  - `test_orientation_upright` over the eight landscape orientations and the portrait JPEG and HEIC fixtures: the green marker ends top-right and the red one bottom-right.
+  - `test_raw_preview_rule_and_orientation` per raw: Nikon, Canon and iPhone use the preview; Sony, Panasonic, Fujifilm and Pixel are developed to uint16 sRGB; the preview, decoded alone, turns the same way as the development.
+  - `test_unreadable_raw_data_falls_back_to_preview`, `test_unicode_path_raw`.
+  - `test_p3_profile_kept`, `test_nclx_gets_icc`, `test_r03_gets_adobe_rgb`, `test_untagged_stays_untagged`, `test_cmyk_converted`, `test_alpha_flattened_on_frame_colour`, `test_gray_stays_gray`, `test_16_bit_gray_kept_16_bit`, `test_first_frame_of_animations_and_pages`, `test_pixels_read_only`.
+  - `test_unreadable_reason` (text, truncated JPEG and video give three distinct reasons), `test_damaged_heic_reason`, `test_file_gone_before_decoding`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added decoding".
 
 ### Task 9: Stamp and frames
 

@@ -33,9 +33,14 @@ class Curve:
 BT709 = Primaries((0.64, 0.33), (0.30, 0.60), (0.15, 0.06), (0.3127, 0.3290))
 DISPLAY_P3 = Primaries((0.680, 0.320), (0.265, 0.690), (0.150, 0.060), (0.3127, 0.3290))
 ADOBE_RGB = Primaries((0.64, 0.33), (0.21, 0.71), (0.15, 0.06), (0.3127, 0.3290))
+BT2020 = Primaries((0.708, 0.292), (0.170, 0.797), (0.131, 0.046), (0.3127, 0.3290))
+DCI_P3 = Primaries((0.680, 0.320), (0.265, 0.690), (0.150, 0.060), (0.314, 0.351))
 
 SRGB_CURVE = Curve(3, (2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045))
 ADOBE_RGB_CURVE = Curve(0, (563 / 256,))
+BT709_CURVE = Curve(3, (1 / 0.45, 1 / 1.099, 0.099 / 1.099, 1 / 4.5, 0.081))
+GAMMA_22_CURVE = Curve(0, (2.2,))
+LINEAR_CURVE = Curve(0, (1.0,))
 
 
 def _xyz(xy: tuple[float, float]) -> np.ndarray:
@@ -112,3 +117,23 @@ def rgb_profile(description: str, primaries: Primaries, curve: Curve) -> bytes:
 SRGB_ICC = rgb_profile("sRGB (built in)", BT709, SRGB_CURVE)
 DISPLAY_P3_ICC = rgb_profile("Display P3 (built in)", DISPLAY_P3, SRGB_CURVE)
 ADOBE_RGB_ICC = rgb_profile("Adobe RGB (1998) compatible (built in)", ADOBE_RGB, ADOBE_RGB_CURVE)
+
+_NCLX_PRIMARIES = {
+    1: ("BT.709", BT709), 9: ("BT.2020", BT2020), 11: ("DCI-P3", DCI_P3), 12: ("Display P3", DISPLAY_P3),
+}
+_NCLX_CURVES = {
+    1: ("BT.709", BT709_CURVE), 6: ("BT.709", BT709_CURVE), 14: ("BT.709", BT709_CURVE),
+    15: ("BT.709", BT709_CURVE), 4: ("gamma 2.2", GAMMA_22_CURVE), 8: ("linear", LINEAR_CURVE),
+    13: ("sRGB", SRGB_CURVE),
+}
+
+
+def nclx_profile(color_primaries: int, transfer_characteristics: int) -> bytes | None:
+    """ICC profile for HEIF nclx colour (ITU-T H.273 codes); None when it is plain sRGB."""
+    primaries_name, primaries = _NCLX_PRIMARIES.get(color_primaries, ("BT.709", BT709))
+    curve_name, curve = _NCLX_CURVES.get(transfer_characteristics, ("sRGB", SRGB_CURVE))
+    if curve is SRGB_CURVE and primaries is BT709:
+        return None
+    if curve is SRGB_CURVE and primaries is DISPLAY_P3:
+        return DISPLAY_P3_ICC
+    return rgb_profile(f"{primaries_name}, {curve_name} transfer (built in)", primaries, curve)

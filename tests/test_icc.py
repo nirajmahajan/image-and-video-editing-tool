@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image, ImageCms
 
-from app.core.icc import ADOBE_RGB_ICC, DISPLAY_P3_ICC, SRGB_ICC
+from app.core.icc import ADOBE_RGB_ICC, DISPLAY_P3_ICC, SRGB_ICC, nclx_profile
 
 SYSTEM_PROFILES = Path("/System/Library/ColorSync/Profiles")
 
@@ -52,3 +52,21 @@ def test_profiles_are_deterministic():
     from app.core.icc import DISPLAY_P3, SRGB_CURVE, rgb_profile
 
     assert rgb_profile("Display P3 (built in)", DISPLAY_P3, SRGB_CURVE) == DISPLAY_P3_ICC
+
+
+def test_nclx_profiles():
+    assert nclx_profile(1, 13) is None
+    assert nclx_profile(2, 2) is None
+    assert nclx_profile(12, 13) == DISPLAY_P3_ICC
+    for primaries, transfer, name in ((9, 8, "BT.2020, linear"), (1, 1, "BT.709, BT.709"), (11, 4, "DCI-P3")):
+        data = nclx_profile(primaries, transfer)
+        assert name in ImageCms.getProfileDescription(profile(data))
+        convert(all_colours(), profile(data), ImageCms.createProfile("sRGB"))
+
+
+def test_bt709_transfer_follows_the_bt709_curve():
+    linear = ((40 / 255 + 0.099) / 1.099) ** (1 / 0.45)
+    expected = 255 * (1.055 * linear ** (1 / 2.4) - 0.055)
+    grey = Image.new("RGB", (1, 1), (40, 40, 40))
+    got = convert(grey, profile(nclx_profile(1, 1)), ImageCms.createProfile("sRGB"))[0, 0, 0]
+    assert abs(got - expected) <= 1
