@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from functools import cache
 from pathlib import Path
@@ -12,6 +13,7 @@ BASE = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 _NATIVE = BASE / "app" / "_native"
 _VENDOR = BASE / "app" / "_vendor"
 _WINDOWS = sys.platform == "win32"
+APP_NAME = "image-and-video-editing-tool"
 
 
 def exiftool_cmd() -> list[str]:
@@ -55,3 +57,12 @@ def font_dir() -> Path:
 
 def geo_dir() -> Path:
     return _VENDOR / "geo"
+
+
+def app_data_dir() -> Path:
+    """Caches and remembered overrides; `IVET_APP_DIR` moves them (tests, portable installs)."""
+    if moved := os.environ.get("IVET_APP_DIR"):
+        return Path(moved)
+    if _WINDOWS:
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / APP_NAME
+    return Path.home() / "Library" / "Application Support" / APP_NAME

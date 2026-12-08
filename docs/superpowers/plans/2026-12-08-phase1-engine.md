@@ -366,7 +366,7 @@ tests/
 - [x] **Step 2–4:** Fail, implement, pass. Commit: "Added the per-photo pipeline".
 
   Decisions:
-  - The output is the source file itself when nothing changes its pixels (Unchanged with no stamp, frame or resize; Auto's guard on a JPEG saving under 10%). Only the sidecar's XMP, a typed date, a written-back place and GPS removal are applied to it. No fingerprint is added, so "copied byte for byte" holds literally when none of those apply; such outputs need none, because re-running Unchanged copies them again.
+  - The output is the source file itself when nothing changes its pixels (Unchanged with no stamp, frame or resize; Auto's guard on a JPEG saving under 10%). Only the sidecar's XMP, a typed date, a written-back place, GPS removal and our fingerprint are applied to it, so its image data stays identical (`ImageDataHash` equal) while its bytes differ by those tags. The fingerprint is needed: without it a re-run sees a new file at the output name and writes `name (2)` beside it.
   - With "Remove GPS" on, a motion photo is re-encoded rather than kept, because the GPS inside its appended video can only be removed by rebuilding the file (`write_metadata` does that).
   - A kept file whose metadata ExifTool cannot write gets a warning, except when GPS removal was asked for: then the photo fails rather than publish a file that still carries GPS.
   - The old tool's frame is checked only when a stamp or frame would be drawn; when found, nothing is drawn and the result says so.
@@ -398,13 +398,22 @@ tests/
 ### Task 16: Command line and Phase 1 exit check
 
 **Files:**
-- Create: `app/cli/main.py`
+- Create: `app/cli/__init__.py`, `app/cli/main.py`
+- Modify: `app/tools.py` (`app_data_dir`), `app/jobs/scheduler.py` (workers ignore Ctrl+C), `app/jobs/pipeline.py` (kept outputs carry the fingerprint)
 - Test: `tests/test_cli.py`
 
 **Interfaces:**
-- Produces: `main(argv: list[str] | None = None) -> int`. Usage: `ivet process INPUT... [--out DIR] [--owner TEXT] [--place TEXT] [--place-for PATH=TEXT]... [--date-format FMT] [--corner tl|tr|bl|br] [--frame none|classic|mat|band] [--resize long:N|pct:N] [--mode auto|unchanged|manual:N|target:MB] [--online-places] [--no-write-back] [--remove-gps] [--use-raw]`. Prints progress lines and the summary; exit 0 when no photo failed.
+- Produces: `main(argv: list[str] | None = None) -> int`, installed as the `ivet` console script. Usage: `ivet process INPUT... [--out DIR] [--owner TEXT] [--place TEXT] [--place-for PATH=TEXT]... [--date-format FMT] [--corner tl|tr|bl|br] [--frame none|classic|mat|band] [--resize long:N|pct:N|none] [--mode auto|unchanged|manual:STEP|target:MB] [--online-places] [--no-write-back] [--remove-gps] [--use-raw]`. Prints the plan, progress lines on stderr and the summary. Exit codes: `0` nothing failed, `1` at least one file failed, `2` usage or planning error.
+- Produces: `app_data_dir() -> Path` in `app/tools.py`: `IVET_APP_DIR` when set, else `%LOCALAPPDATA%\image-and-video-editing-tool` on Windows and `~/Library/Application Support/image-and-video-editing-tool` elsewhere. Holds the place caches.
 
-- [ ] **Step 1:** Tests: `test_cli_end_to_end` over the whole fixture tree plus raws (exit 0; every readable photo has an output; `report.csv` present; zero unexpected metadata losses); `test_cli_rerun_is_noop` (second run writes nothing new); `test_cli_place_for_folder`.
-- [ ] **Step 2–4:** Fail, implement, pass.
+- [x] **Step 1:** Tests: `test_cli_end_to_end` over the whole fixture tree plus raws (exit 1 with `truncated.jpg` the only failure; every input but the attached sidecar has a report row; every `done` row's output exists; zero `metadata:` warnings; no `.part` files); `test_cli_rerun_is_noop` (default settings, and Unchanged with no frame or owner: the second run writes nothing new); `test_cli_place_for_folder`; `test_cli_rejects_bad_options`; `test_cli_missing_input`.
+- [x] **Step 2–4:** Fail, implement, pass.
+
+  Decisions:
+  - `--mode manual:STEP` takes the grid index (0 is the finest step), the same scale the UI slider will use.
+  - The command line takes overrides only from its options; it does not load overrides stored by the UI.
+  - The first Ctrl+C stops starting new photos and lets running ones finish; a second one quits at once. Workers ignore Ctrl+C so the first one does not kill them mid-photo.
+  - A truncated file is a failure (exit 1) even though it is copied unchanged, so a script notices it.
+
 - [ ] **Step 5: Exit check.** On the Mac and in CI on Windows: the full suite passes, including zero unexpected metadata loss over all fixtures, B → B, and the 4 GB scheduler simulation. Measure Windows memory per pixel and time per photo in CI and record them in the findings file. Look at the stamped and framed outputs of every orientation and frame kind as images before calling the phase done.
 - [ ] **Step 6:** Commit: "Added the command line".

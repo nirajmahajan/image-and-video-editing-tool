@@ -134,12 +134,15 @@ def _process(job: PhotoJob, settings: Settings, et: ExifTool, part: Path,
 
 
 def _keep_source(job: PhotoJob, settings: Settings, et: ExifTool, part: Path, warnings: list[str]) -> None:
-    """The source file itself becomes the output, with only the sidecar, approved tags and GPS removal applied."""
+    """The source file itself becomes the output: same image data, plus the sidecar, approved tags, our tag and
+    GPS removal. Our tag is what lets a re-run recognise it as finished."""
     job.dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(job.src, part)
+    fingerprint = Fingerprint(__version__, settings_hash(settings, job.stamp_lines), (settings.mode.value,),
+                              image_hash(et, part))
+    extra = {**_approved_tags(job, settings), **(fingerprint.tag_values() if fingerprint.image_hash else {})}
     try:
-        warnings += update_kept(et, part, sidecar=job.sidecar, extra=_approved_tags(job, settings),
-                                remove_gps=settings.remove_gps)
+        warnings += update_kept(et, part, sidecar=job.sidecar, extra=extra, remove_gps=settings.remove_gps)
     except ExifToolError as e:
         if settings.remove_gps:
             raise  # never publish a file that still carries the GPS the user asked to remove

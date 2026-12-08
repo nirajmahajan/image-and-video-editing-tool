@@ -93,7 +93,10 @@ def test_unchanged_no_pixel_change_copies_bytes(et, tmp_path, fixtures_dir):
     root = tree(tmp_path, fixtures_dir, {"a.jpg": "formats/small.jpg"})
     (kept,) = run(et, tmp_path, [root], UNTOUCHED)
     assert (kept.status, kept.mode) == ("done", KEPT)
-    assert kept.dst.read_bytes() == (root / "a.jpg").read_bytes()
+    assert image_hash(et, kept.dst) == image_hash(et, root / "a.jpg")
+    assert read_fingerprint(probe(et, kept.dst).tags) is not None
+    (again,) = run(et, tmp_path, [kept.dst], UNTOUCHED)
+    assert again.status == "passed"
 
     shutil.rmtree(kept.dst.parent)
     o = owner_overrides()
@@ -112,7 +115,7 @@ def test_auto_guard_keeps_small_saving_original(et, tmp_path, fixtures_dir):
         im.convert("RGB").save(root / "a.jpg", quality=60)
     (r,) = run(et, tmp_path, [root], Settings(template=(), frame=FrameStyle(kind="none")))
     assert (r.status, r.mode) == ("done", KEPT)
-    assert r.dst.read_bytes() == (root / "a.jpg").read_bytes()
+    assert image_hash(et, r.dst) == image_hash(et, root / "a.jpg")
 
 
 def test_no_date_no_place_still_done(et, tmp_path, fixtures_dir):
@@ -177,7 +180,8 @@ def test_gain_map_dropped_and_reported(et, tmp_path, raw):
 
     shutil.rmtree(framed.dst.parent)
     (kept,) = run(et, tmp_path, [root], UNTOUCHED)
-    assert kept.dst.read_bytes() == (root / "hdr.jpg").read_bytes()
+    assert image_hash(et, kept.dst) == image_hash(et, root / "hdr.jpg")
+    assert probe(et, kept.dst).gain_map
     assert GAIN_MAP_DROPPED not in kept.warnings
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import atexit
 import multiprocessing
 import os
+import signal
 import sys
 import threading
 import time
@@ -55,6 +56,7 @@ _session: ExifTool | None = None
 
 def _init_worker() -> None:
     global _session
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C reaches the main process, which cancels cleanly
     me = psutil.Process()
     me.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else max(me.nice(), 10))
     _session = ExifTool()
