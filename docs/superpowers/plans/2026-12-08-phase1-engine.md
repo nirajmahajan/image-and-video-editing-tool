@@ -257,19 +257,21 @@ tests/
 
 **Interfaces:**
 - Consumes: `jpegli_encode`, `ssimulacra2`
-- Produces: `GRID: tuple[float, ...]` (uses `Mode` from `app.core.settings`); `@dataclass(frozen=True) class Encoded`: `data: bytes`, `distance: float`, `worst: float | None`, `below_pass_mark: bool`; `encode(pixels: np.ndarray, icc: bytes, mode: Mode, *, pass_mark: float = 90.0, manual_step: int | None = None, target_bytes: int | None = None, lossless_png: bool = False) -> Encoded` (`lossless_png` only with `UNCHANGED`: a PNG with the ICC profile, `distance` 0); `tiles(w: int, h: int) -> list[tuple[int, int, int, int]]`.
+- Produces: `GRID: tuple[float, ...]`, `ONE: int` (the index of 1.0, 30) (uses `Mode` from `app.core.settings`); `@dataclass(frozen=True) class Encoded`: `data: bytes`, `distance: float`, `worst: float | None`, `below_pass_mark: bool`; `encode(pixels: np.ndarray, icc: bytes | None, mode: Mode, *, pass_mark: float = 90.0, manual_step: int | None = None, target_bytes: int | None = None, lossless_png: bool = False) -> Encoded` (`lossless_png` only with `UNCHANGED`: a PNG with the ICC profile, `distance` 0; `manual_step` is a `GRID` index, 0 = finest); `tiles(w: int, h: int) -> list[tuple[int, int, int, int]]`.
 
-- [ ] **Step 1:** Tests:
+- [x] **Step 1:** Tests:
   - `test_grid`: 59 values, first 0.308319, last 2.998703, contains 1.0.
   - `test_tiles_cover_without_duplicates`: for widths/heights 1000, 1024, 2050, 6000 the tiles cover every pixel once per axis start, starts are multiples of 16, no duplicate start.
   - `test_auto_matches_phase0`: Pixel sample → distance 0.474642 and worst ≥ 90.
-  - `test_auto_noise_floor`: synthetic noise → distance 0.308319, `below_pass_mark=True`.
+  - `test_auto_uses_finest_step_when_nothing_passes`: with pass mark 99.5 → distance 0.308319, `below_pass_mark=True`. (Uniform noise passes 90 at 0.360689, so content alone cannot force this path.)
   - `test_auto_deterministic_across_processes`.
   - `test_unchanged_is_finest_step` and `test_manual_step_maps_to_grid`.
   - `test_target_size_fits`: the result is ≤ target and the next finer step is > target.
   - `test_wide_gamut_scored_in_srgb`: a P3 image is converted for scoring only and the output keeps its P3 profile.
   - `test_lossless_png`: decoding the PNG gives the input pixels exactly and the ICC profile is embedded.
-- [ ] **Step 2–4:** Fail, implement (scoring decodes with Pillow; wide gamut converted with ImageCms only when a 4,096-colour probe moves a value by more than 1), pass. Commit: "Added compression modes".
+- [x] **Step 2–4:** Fail, implement (scoring decodes with Pillow; wide gamut converted with ImageCms only when a 4,096-colour probe moves a value by more than 1), pass. Commit: "Added compression modes".
+
+  Decisions: scoring is 8-bit sRGB (16-bit rounded, gray stacked to RGB); Pillow cannot write 16-bit RGB PNG, so `png` has its own writer for that case (Up filter, iCCP); gray and 16-bit inputs also go through Auto.
 
 ### Task 11: Metadata write and verify
 
