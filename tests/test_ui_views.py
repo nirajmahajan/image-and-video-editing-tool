@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QDateTime, QPoint, Qt
+from PySide6.QtGui import QFontInfo
 from PySide6.QtTest import QTest
 
 from app.core.dates import CaptureDate
@@ -372,13 +373,20 @@ def test_narrow_window_shows_icons_named_in_tooltips(loaded, root):
     wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly)
     assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("Timeline", "", "Set place…")
     assert panel.actionbar.sizeHint().width() <= panel.selbar.width()
+    narrow, m = panel.width(), panel.layout().contentsMargins()
     loaded.resize(1440, 900)
+    wait_until(lambda: panel.width() > narrow)
+
+    def beside() -> list[int]:
+        return [w.sizeHint().width() for w in (panel.device, panel.count_label, panel.show_all) if not w.isHidden()]
 
     def widths() -> str:
-        m = panel.layout().contentsMargins()
-        beside = [w.sizeHint().width() for w in (panel.device, panel.count_label, panel.show_all) if not w.isHidden()]
         return (f"window {loaded.width()}, room {panel.width() - m.left() - m.right()}, views "
-                f"{panel.views.wide_width()}, beside {beside}, font {panel.font().family()}")
+                f"{panel.views.wide_width()}, beside {beside()}, font {QFontInfo(panel.font()).family()}")
 
+    # Fonts differ in width between systems: the window grows by whatever this one's words still need.
+    short = panel.views.wide_width() + sum(12 + w for w in beside()) - (panel.width() - m.left() - m.right())
+    if short > 0:
+        loaded.resize(1440 + short, 900)
     wait_until(lambda: seg.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon, describe=widths)
     assert (seg.toolTip(), panel.set_place.text(), panel.set_place.toolTip()) == ("", "Set place…", "")
