@@ -84,7 +84,7 @@ tests/
 **Interfaces:**
 - Produces: `app.tools.exiftool_cmd() -> list[str]` (`[exe]` on Windows, `["/usr/bin/perl", script]` on macOS); `app.tools.native_lib(name: Literal["jpegliwrap", "ssimu2"]) -> Path`; `app.tools.font_dir() -> Path`; `app.tools.geo_dir() -> Path`; `app.tools.BASE: Path` (`sys._MEIPASS` when frozen, else the repo root).
 
-- [ ] **Step 1:** Write `pyproject.toml` (requires-python `==3.13.*`; deps Pillow 13.0.0, pillow-heif 1.9.0, rawpy 0.28.0, numpy 2.5.5, psutil 7.2.2, fonttools; dev: pytest, ziglang 0.17.1, cmake, ninja) and `uv lock`. Rewrite `.gitignore`: `.venv/`, `__pycache__/`, `build/`, `dist/`, `app/_native/`, `app/_vendor/`, `tests/.cache/`.
+- [x] **Step 1:** Write `pyproject.toml` (requires-python `==3.13.*`; deps Pillow 13.0.0, pillow-heif 1.9.0, rawpy 0.28.0, numpy 2.5.5, psutil 7.2.2, fonttools; dev: pytest, ziglang 0.17.1, cmake, ninja) and `uv lock`. Rewrite `.gitignore`: `.venv/`, `__pycache__/`, `build/`, `dist/`, `app/_native/`, `app/_vendor/`, `tests/.cache/`.
 - [ ] **Step 2:** Copy `native/` from the spike, with one change in `jw_encode`: the row pointer is a plain `JSAMPROW rows[1]`, so no object with a destructor lives across `setjmp` and `longjmp` (done). `native/build.py` builds `jpegliwrap` (macOS: clang + Ninja, arm64; Windows: Visual Studio generator, `-A x64`, Release, `-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` so the DLL carries its own C++ runtime; after building, `build.py` runs `dumpbin /dependents` and fails if any `MSVCP*` or `VCRUNTIME*` import remains) from a jpegli clone at `c7d342c25d3587ac0110c915989ad94f414b6c8d` with submodules `third_party/highway`, `third_party/libjpeg-turbo`, `third_party/skcms`, and fssimu2 at `9883fc89c5bd2c647abe788fa29e44247d9f69d3` with `python -m ziglang build-lib -dynamic -O ReleaseFast src/c_abi.zig -lc` (`-mcpu=baseline` on macOS; on Windows two builds, `-target x86_64-windows-gnu -mcpu=x86_64` as `ssimu2.dll` and `-mcpu=x86_64_v3` as `ssimu2_v3.dll`). Output: `app/_native/`.
 - [ ] **Step 3:** `tools/fetch.py` downloads, checks SHA-256 and unpacks into `app/_vendor/`: ExifTool 13.66 (macOS tarball `be9c8de5…3acc`; Windows zip `b9c8cefa…788c`, renaming `exiftool(-k).exe` to `exiftool.exe`), `Geolocation500-20261203.zip` from exiftool.org, and Noto Sans + Noto Sans Devanagari (regular and bold) from the notofonts GitHub releases. Record every URL and hash in the script.
 - [ ] **Step 4:** Write `tests/test_tools.py`:
@@ -154,11 +154,11 @@ tests/
 
 **Interfaces:**
 - Produces:
-  - `@dataclass(frozen=True) class Probe`: `path`, `file_type: str | None`, `mime: str | None`, `width`, `height`, `orientation: int | None`, `frames: int`, `gps: tuple[float, float] | None`, `has_icc: bool`, `interop_index: str | None`, `motion_video: bool`, `gain_map: bool`, `has_iptc: bool`, `tags: Mapping[str, Any]`.
+  - `@dataclass(frozen=True) class Probe`: `path`, `file_type: str | None`, `mime: str | None`, `width`, `height`, `orientation: int | None`, `animated: bool` (GIF/APNG frame count > 1 or an animated WebP's duration; multi-page TIFFs are not animated), `gps: tuple[float, float] | None`, `has_icc: bool`, `interop_index: str | None`, `motion_video: bool`, `gain_map: bool`, `has_iptc: bool`, `tags: Mapping[str, Any]`, property `pixels`; `container_items(tags) -> list[dict]` (XMP Container directory items).
   - `probe(et: ExifTool, path: Path) -> Probe` and `probe_many(et, paths) -> list[Probe]` (one ExifTool call per 200 files).
-  - `@dataclass(frozen=True) class Settings` with every option of design §6.4–6.13 and the defaults it names; `settings_hash(s: Settings, stamp_lines: tuple[str, ...]) -> str` (SHA-256 of canonical JSON of the fields that change pixels or metadata, plus the photo's resolved stamp lines).
+  - `@dataclass(frozen=True) class Settings` with every option of design §6.4–6.13 and the defaults it names, plus `StampStyle`, `FrameStyle` and `class Mode(StrEnum)` (used by layout and encode). Stamp-field values (owner, place, date, caption) are not settings: they live in `Overrides` (Task 7), whose session level holds the owner text; `settings_hash(s: Settings, stamp_lines: tuple[str, ...]) -> str` (SHA-256 of canonical JSON of the fields that change pixels or metadata, plus the photo's resolved stamp lines).
 
-- [ ] **Step 1:** Tests: `test_probe_types_by_content` (`not_an_image.jpg` → `file_type` not JPEG; `no_extension` → JPEG), `test_probe_gps_signs` (south/west references give negative values), `test_probe_motion_and_gain_map`, `test_probe_frames_animated`, `test_settings_hash_stable_and_sensitive` (same → same hash; owner text change → different; output folder change → same).
+- [ ] **Step 1:** Tests: `test_probe_types_by_content` (`not_an_image.jpg` → `file_type` not JPEG; `no_extension` → JPEG), `test_probe_gps_signs` (south/west references give negative values), `test_probe_motion_and_gain_map`, `test_probe_animated`, `test_settings_hash_stable_and_sensitive` (same → same hash; different stamp lines → different; output folder change → same).
 - [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added probing and settings".
 
 ### Task 6: Capture date
@@ -228,7 +228,8 @@ tests/
 - Test: `tests/test_layout.py`
 
 **Interfaces:**
-- Produces: `@dataclass(frozen=True) class StampStyle` (`size_pct=2.2`, `corner="br"`, `colour: Literal["auto"] | tuple[int, int, int]`, `backing: bool`), `@dataclass(frozen=True) class FrameStyle` (`kind: Literal["none", "classic", "mat", "band"]`, `colour`, `thickness_pct`); `stamp_fields(p: Probe, date: CaptureDate | None, place: Place | None, owner: str | None, caption: str | None, date_fmt: str) -> dict[str, str | None]` (adds `{camera}`, `{lens}`, `{exposure}` and any other picked tag from the probe); `render_lines(template: tuple[str, ...], fields: Mapping[str, str | None]) -> tuple[str, ...]`; `resize(pixels: np.ndarray, spec: Literal["none"] | tuple[Literal["long", "pct"], int]) -> np.ndarray` (Lanczos, never enlarges); `compose(pixels: np.ndarray, lines: tuple[str, ...], stamp: StampStyle, frame: FrameStyle) -> np.ndarray`.
+- Consumes: `StampStyle`, `FrameStyle` from `app.core.settings`.
+- Produces: `stamp_fields(p: Probe, date: CaptureDate | None, place: Place | None, owner: str | None, caption: str | None, date_fmt: str) -> dict[str, str | None]` (adds `{camera}`, `{lens}`, `{exposure}` and any other picked tag from the probe); `render_lines(template: tuple[str, ...], fields: Mapping[str, str | None]) -> tuple[str, ...]`; `resize(pixels: np.ndarray, spec: Literal["none"] | tuple[Literal["long", "pct"], int]) -> np.ndarray` (Lanczos, never enlarges); `compose(pixels: np.ndarray, lines: tuple[str, ...], stamp: StampStyle, frame: FrameStyle) -> np.ndarray`.
 
 - [ ] **Step 1:** Tests:
   - `test_missing_field_drops_separator`: `"{place}, {date}"` with no place → `"8 Aug 2024"`; a line whose fields are all missing is dropped.
@@ -248,7 +249,7 @@ tests/
 
 **Interfaces:**
 - Consumes: `jpegli_encode`, `ssimulacra2`
-- Produces: `GRID: tuple[float, ...]`; `class Mode(StrEnum)`: `UNCHANGED, AUTO, MANUAL, TARGET`; `@dataclass(frozen=True) class Encoded`: `data: bytes`, `distance: float`, `worst: float | None`, `below_pass_mark: bool`; `encode(pixels: np.ndarray, icc: bytes, mode: Mode, *, pass_mark: float = 90.0, manual_step: int | None = None, target_bytes: int | None = None, lossless_png: bool = False) -> Encoded` (`lossless_png` only with `UNCHANGED`: a PNG with the ICC profile, `distance` 0); `tiles(w: int, h: int) -> list[tuple[int, int, int, int]]`.
+- Produces: `GRID: tuple[float, ...]` (uses `Mode` from `app.core.settings`); `@dataclass(frozen=True) class Encoded`: `data: bytes`, `distance: float`, `worst: float | None`, `below_pass_mark: bool`; `encode(pixels: np.ndarray, icc: bytes, mode: Mode, *, pass_mark: float = 90.0, manual_step: int | None = None, target_bytes: int | None = None, lossless_png: bool = False) -> Encoded` (`lossless_png` only with `UNCHANGED`: a PNG with the ICC profile, `distance` 0); `tiles(w: int, h: int) -> list[tuple[int, int, int, int]]`.
 
 - [ ] **Step 1:** Tests:
   - `test_grid`: 59 values, first 0.308319, last 2.998703, contains 1.0.
