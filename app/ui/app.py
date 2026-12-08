@@ -11,7 +11,7 @@ from app.core.thumbs import ThumbCache
 from app.tools import app_data_dir
 from app.ui.theme import APP_TITLE, QSS
 from app.ui.window import MainWindow
-from app.ui.workers import SessionWorker, ThumbLoader
+from app.ui.workers import PreviewWorker, SessionWorker, ThumbLoader
 from app.workspace.prefs import load_prefs
 from app.workspace.session import Session
 
@@ -27,7 +27,8 @@ def main() -> int:
     et = ExifTool()
     worker = SessionWorker(lambda: Session(et, app_dir, load_prefs(app_dir)))
     thumbs = ThumbLoader(ThumbCache(app_dir / "thumbs"))
-    window = MainWindow(worker, thumbs)
+    previews = PreviewWorker()
+    window = MainWindow(worker, thumbs, previews)
     room = app.primaryScreen().availableGeometry()
     if room.width() < START_SIZE[0] or room.height() < START_SIZE[1]:
         window.showMaximized()
@@ -38,6 +39,7 @@ def main() -> int:
         return app.exec()
     finally:
         thumbs.stop()
+        previews.stop()
         et.close()
 
 

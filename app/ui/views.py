@@ -177,7 +177,7 @@ class PhotosPanel(QFrame):
         pv.remove_requested.connect(lambda text: self.worker.submit(lambda s: s.remove_place(text)))
         pv.forget_requested.connect(lambda text: self.worker.submit(lambda s: s.forget_saved_place(text)))
         pv.accept_requested.connect(lambda photos: self.worker.submit(lambda s: s.accept_guesses(photos)))
-        pv.ask_place_requested.connect(self.ask_place)
+        pv.ask_place_requested.connect(lambda: self.ask_place())
 
     # ------------------------------------------------------------------ building
     def _selection_bar(self) -> QFrame:
@@ -191,8 +191,8 @@ class PhotosPanel(QFrame):
         menu.addAction("Clear what I set", self.clear_mine)
         self.more.setMenu(menu)
         self.clear_link = link("Clear")
-        self.set_place.clicked.connect(self.ask_place)
-        self.set_date.clicked.connect(self.ask_date)
+        self.set_place.clicked.connect(lambda: self.ask_place())
+        self.set_date.clicked.connect(lambda: self.ask_date())
         self.caption.clicked.connect(self.ask_caption)
         self.clear_link.clicked.connect(self.clear_selection)
         return boxed(row(self.sel_label, 10, self.set_place, self.set_date, self.caption, self.more, None,
@@ -256,8 +256,13 @@ class PhotosPanel(QFrame):
     def canvas(self) -> PhotoCanvas | None:
         return {GRID: self.grid, TIMELINE: self.timeline, PLACES: self.places.canvas}.get(self.stack.currentIndex())
 
-    def target(self) -> tuple[Scope, list[Path], Path | None]:
-        """What the selection bar acts on: the selected photos, or the folder chosen in the tree."""
+    def target(self, only: Sequence[Path] | None = None) -> tuple[Scope, list[Path], Path | None]:
+        """What the selection bar acts on: the selected photos, or the folder chosen in the tree.
+
+        `only` names the photos instead, as the preview's Change links do.
+        """
+        if only is not None:
+            return "photos", list(only), None
         if self.stack.currentIndex() == FOLDERS:
             folder = self.tree.chosen()
             inside = [p.src for p in self.snap.photos if folder and p.src.is_relative_to(folder)] if self.snap else []
@@ -281,9 +286,9 @@ class PhotosPanel(QFrame):
             self.tree.clearSelection()
 
     # ------------------------------------------------------------------ the selection bar's actions
-    def _what(self) -> tuple[str, str]:
+    def _what(self, only: Sequence[Path] | None = None) -> tuple[str, str]:
         """The dialog title's object and the intro's, for the current target."""
-        scope, photos, folder = self.target()
+        scope, photos, folder = self.target(only)
         if scope == "folder" and folder is not None:
             return f"folder “{folder.name}”", f"every photo in “{folder.name}”"
         return count_text(len(photos)), ("the selected photo" if len(photos) == 1
@@ -293,41 +298,41 @@ class PhotosPanel(QFrame):
         chosen = set(photos)
         return [p for p in self.snap.photos if p.src in chosen] if self.snap else []
 
-    def _apply(self, name: StampField, value: str | None) -> None:
-        scope, photos, folder = self.target()
+    def _apply(self, name: StampField, value: str | None, only: Sequence[Path] | None = None) -> None:
+        scope, photos, folder = self.target(only)
         self.worker.submit(lambda s: s.set_value(name, scope, value, photos=photos, folder=folder))
 
-    def ask_place(self) -> None:
+    def ask_place(self, only: Sequence[Path] | None = None) -> None:
         if self.snap is None:
             return
-        scope, photos, folder = self.target()
+        scope, photos, folder = self.target(only)
         if scope == "folder":
             row_ = next((r for r in self._rows() if r.path == folder), None)
             can_clear = row_ is not None and row_.set_by == "This folder"
         else:
             can_clear = any(p.place and p.place.source is PlaceSource.PHOTO for p in self._infos(photos))
-        what, intro = self._what()
+        what, intro = self._what(only)
         answer = self.place_answer(f"Set place for {what}", f"It goes on the stamp of {intro}.", can_clear)
         if answer is not None:
             action, text = answer
-            self._apply("place", text if action == "set" else None)
+            self._apply("place", text if action == "set" else None, only)
 
     def place_answer(self, title: str, intro: str, can_clear: bool) -> PlaceChoice | None:
         assert self.snap is not None
         return SetPlaceDialog(self, title, intro, self.snap.places, can_clear).choice()
 
-    def ask_date(self) -> None:
-        scope, photos, folder = self.target()
+    def ask_date(self, only: Sequence[Path] | None = None) -> None:
+        scope, photos, folder = self.target(only)
         infos = self._infos(photos)
         dated = [p.date for p in infos if p.date]
-        what, intro = self._what()
+        what, intro = self._what(only)
         answer = self.date_answer(f"Set date for {what}", f"It goes on the stamp of {intro}, and into the "
                                   "saved photos so they sort by it.", dated[0] if len(dated) == 1 else None,
                                   bool(dated))
         if isinstance(answer, timedelta):
             self.worker.submit(lambda s: s.shift_dates(photos, answer))
         elif answer is not None:
-            self._apply("date", answer)
+            self._apply("date", answer, only)
 
     def date_answer(self, title: str, intro: str, current: CaptureDate | None,
                     can_shift: bool) -> str | timedelta | None:

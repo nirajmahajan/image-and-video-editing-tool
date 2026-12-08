@@ -200,3 +200,85 @@ def test_states_and_badges_paint(make):
     assert close_to(pixel(r1.x() + 9, r1.y() + r1.width() - 18), WARN_SOFT, 12)
     assert close_to(pixel(r2.x() + r2.width() - 19, r2.y() + 12), FAIL)
     assert close_to(pixel(r3.center().x(), r3.y() + r3.width() / 2), "#C02020", 12)
+
+
+def circle(c: PhotoCanvas, photo: Path) -> QPoint:
+    return c.circle_rect(photo).center() - QPoint(0, c.verticalScrollBar().value())
+
+
+def test_circle_click_adds_or_removes_one_photo(make):
+    ps = photos(10)
+    c = make([Section("", "", ps)])
+    click(c, at(c, ps[0]))
+    click(c, circle(c, ps[3]))
+    assert c.selected() == [ps[0], ps[3]] and c.current() == ps[3]
+    click(c, circle(c, ps[0]))
+    assert c.selected() == [ps[3]]
+    click(c, circle(c, ps[7]), SHIFT)  # from the last circle pressed
+    assert c.selected() == list(ps[:8])
+
+
+def test_drag_from_a_circle_selects_the_run_it_crosses(make, monkeypatch):
+    ps = photos(40)
+    c = make([Section("Saturday", "9:14", ps[:12], selectable_header=True),
+              Section("Sunday", "8:02", ps[12:], selectable_header=True)], size=(900, 1300))
+    dragged = []
+    monkeypatch.setattr(c, "start_drag", dragged.append)
+    c.select([ps[0]])
+    mouse(c, QEvent.Type.MouseButtonPress, circle(c, ps[5]))
+    mouse(c, QEvent.Type.MouseMove, at(c, ps[15]))  # into the next group
+    assert c.selected() == [ps[0], *ps[5:16]]
+    mouse(c, QEvent.Type.MouseMove, at(c, ps[8]))
+    assert c.selected() == [ps[0], *ps[5:9]]
+    gap = c.cell_rect(ps[8]).topRight() + QPoint(c.GAP // 2, 20 - c.verticalScrollBar().value())
+    mouse(c, QEvent.Type.MouseMove, gap)
+    mouse(c, QEvent.Type.MouseButtonRelease, gap)
+    assert c.selected() == [ps[0], *ps[5:9]] and dragged == []
+    click(c, at(c, ps[11]), SHIFT)  # the circle press set the anchor
+    assert c.selected() == list(ps[5:12])
+
+
+def test_drag_from_a_selected_circle_lets_the_run_go(make):
+    ps = photos(12)
+    c = make([Section("", "", ps)])
+    c.select(ps)
+    mouse(c, QEvent.Type.MouseButtonPress, circle(c, ps[6]))
+    mouse(c, QEvent.Type.MouseMove, at(c, ps[3]))
+    mouse(c, QEvent.Type.MouseButtonRelease, at(c, ps[3]))
+    assert c.selected() == [*ps[:3], *ps[7:]]
+
+
+def test_circle_drag_held_below_the_view_scrolls_and_keeps_selecting(make):
+    ps = photos(300)
+    c = make([Section("", "", ps)])
+    mouse(c, QEvent.Type.MouseButtonPress, circle(c, ps[0]))
+    below = QPoint(at(c, ps[0]).x(), c.viewport().height() + 30)
+    mouse(c, QEvent.Type.MouseMove, below)
+    for _ in range(20):
+        c._autoscroll()
+    top = c.verticalScrollBar().value()
+    assert top > 0
+    last = c.selected()[-1]
+    assert c.selected() == list(ps[: ps.index(last) + 1])
+    assert c.cell_rect(last).bottom() > top + c.viewport().height() - c.cell_rect(last).height()
+    mouse(c, QEvent.Type.MouseButtonRelease, below)
+    c._autoscroll()
+    assert c.verticalScrollBar().value() == top
+
+
+def test_hover_shows_the_circle(make):
+    ps = photos(4)
+    c = make([Section("", "", ps)])
+    spot = c.circle_rect(ps[1]).topLeft() + QPoint(19, 19)
+    ratio = c.viewport().devicePixelRatioF()
+
+    def shade() -> QColor:
+        return c.viewport().grab().toImage().pixelColor(round(spot.x() * ratio), round(spot.y() * ratio))
+
+    before = shade()
+    move = QMouseEvent(QEvent.Type.MouseMove, QPointF(at(c, ps[1])), QPointF(c.viewport().mapToGlobal(at(c, ps[1]))),
+                       Qt.MouseButton.NoButton, Qt.MouseButton.NoButton, NONE)
+    QApplication.sendEvent(c.viewport(), move)
+    assert shade().lightness() < before.lightness() - 30
+    QApplication.sendEvent(c.viewport(), QEvent(QEvent.Type.Leave))
+    assert shade() == before

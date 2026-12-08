@@ -1,4 +1,4 @@
-"""Small dialogs shown over the window: Set place, Set date, and one line of text (caption, owner)."""
+"""Small dialogs shown over the window: Set place, Set date, one line of text (caption, owner), the stamp's lines."""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QTextCharFormat
 from PySide6.QtWidgets import (
     QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QLabel, QLineEdit,
-    QListWidget, QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QMenu, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate
-from app.ui.kit import Segmented, button, column, icon_label, label, link, row, section
+from app.ui.kit import Segmented, boxed, button, clear, column, icon_label, label, link, row, section
 from app.ui.sources import count_text
 from app.ui.theme import ACCENT, MUTED, TEXT, icon
 from app.workspace.groups import PlaceGroup, PlaceGroups
+from app.workspace.lines import FIELD_NAMES, SEPARATORS, Line, Part, template_lines, template_of
 
 PlaceChoice = tuple[Literal["set", "clear"], str]
 DATE_SHOWN = "d MMM yyyy, H:mm"
@@ -285,3 +286,136 @@ class TextDialog(Sheet):
 
     def choice(self) -> str | None:
         return self.value() if self.exec() == QDialog.DialogCode.Accepted else None
+
+
+class EditLinesDialog(Sheet):
+    """The stamp's lines, each built from parts: fields picked from a menu, or the person's own text."""
+
+    def __init__(self, parent: QWidget | None, template: tuple[str, ...]) -> None:
+        super().__init__(parent, "Lines on the stamp", 560)
+        self.lines: list[Line] = template_lines(template)
+        self.body.addWidget(label("Each line shows the parts a photo has. A part it lacks is left out, together "
+                                  "with its separator.", "muted", wrap=True))
+        self.rows = QVBoxLayout()
+        self.rows.setContentsMargins(0, 6, 0, 0)
+        self.rows.setSpacing(8)
+        self.body.addLayout(self.rows)
+        self.add_line_link = link("Add a line")
+        self.add_line_link.setIcon(icon("plus", ACCENT, 14))
+        self.add_line_link.clicked.connect(self.add_line)
+        self.body.addWidget(self.add_line_link, 0, Qt.AlignmentFlag.AlignLeft)
+        self.add_buttons("Save lines")
+        self._focus: tuple[int, int] | None = None
+        self._rebuild()
+
+    # ------------------------------------------------------------------ changes, also used by the tests
+    def add_line(self) -> None:
+        self.lines.append(Line())
+        self._rebuild()
+
+    def remove_line(self, i: int) -> None:
+        del self.lines[i]
+        self._rebuild()
+
+    def move_line(self, i: int, delta: int) -> None:
+        j = i + delta
+        if 0 <= j < len(self.lines):
+            self.lines[i], self.lines[j] = self.lines[j], self.lines[i]
+            self._rebuild()
+
+    def add_part(self, i: int, part: Part) -> None:
+        self.lines[i].parts.append(part)
+        self._focus = (i, len(self.lines[i].parts) - 1) if part.kind == "text" else None
+        self._rebuild()
+
+    def remove_part(self, i: int, j: int) -> None:
+        del self.lines[i].parts[j]
+        self._rebuild()
+
+    def set_text(self, i: int, j: int, text: str) -> None:
+        self.lines[i].parts[j] = Part("text", text)
+
+    def set_separator(self, i: int, separator: str) -> None:
+        self.lines[i].separator = separator
+        self._rebuild()
+
+    def value(self) -> tuple[str, ...]:
+        return template_of(self.lines)
+
+    def choice(self) -> tuple[str, ...] | None:
+        return self.value() if self.exec() == QDialog.DialogCode.Accepted else None
+
+    # ------------------------------------------------------------------ drawing
+    def _rebuild(self) -> None:
+        clear(self.rows)
+        new_text: list[QLineEdit] = []
+        for i, line in enumerate(self.lines):
+            self.rows.addWidget(self._line_row(i, line, new_text))
+        if not self.lines:
+            self.rows.addWidget(label("No lines: the photos get no stamp text.", "small"))
+        for edit in new_text:  # focused once it is inside the dialog, not while it is a window of its own
+            edit.setFocus()
+        self._focus = None
+        self.adjustSize()
+
+    def _line_row(self, i: int, line: Line, new_text: list[QLineEdit]) -> QFrame:
+        items: list[QWidget | int | None] = []
+        for j, part in enumerate(line.parts):
+            items.append(self._chip(i, j, part, new_text))
+        items.append(self._add_menu(i, line))
+        items.append(None)
+        if len(line.parts) > 1:
+            sep = QComboBox()
+            for value, name in SEPARATORS:
+                sep.addItem(f"{value.strip()}   {name}" if value.strip() else name, value)
+            if sep.findData(line.separator) < 0:
+                sep.addItem(f"“{line.separator.strip()}”", line.separator)
+            sep.setCurrentIndex(sep.findData(line.separator))
+            sep.setToolTip("Between the parts")
+            sep.activated.connect(lambda _k, box=sep: self.set_separator(i, box.currentData()))
+            items.append(sep)
+        for glyph, tip, act, enabled in (("up", "Move up", lambda: self.move_line(i, -1), i > 0),
+                                         ("down", "Move down", lambda: self.move_line(i, 1), i < len(self.lines) - 1),
+                                         ("trash", "Remove this line", lambda: self.remove_line(i), True)):
+            b = QToolButton()
+            b.setObjectName("icon")
+            b.setIcon(QIcon(icon(glyph, MUTED, 16)))
+            b.setToolTip(tip)
+            b.setEnabled(enabled)
+            b.clicked.connect(act)
+            items.append(b)
+        return boxed(row(*items, spacing=6, margins=(10, 8, 8, 8)), "lineitem")
+
+    def _chip(self, i: int, j: int, part: Part, new_text: list[QLineEdit]) -> QWidget:
+        remove = QToolButton()
+        remove.setObjectName("icon")
+        remove.setIcon(QIcon(icon("x", ACCENT, 12)))
+        remove.setToolTip("Take this part out")
+        remove.clicked.connect(lambda: self.remove_part(i, j))
+        if part.kind == "field":
+            return boxed(row(label(part.label, "chiptext"), remove, spacing=2, margins=(8, 1, 2, 1)), "chipbox")
+        edit = QLineEdit(part.value)
+        edit.setObjectName("chipedit")
+        edit.setPlaceholderText("Your text")
+        edit.setFixedWidth(130)
+        edit.textEdited.connect(lambda text: self.set_text(i, j, text))
+        if self._focus == (i, j):
+            new_text.append(edit)
+        return boxed(row(edit, remove, spacing=2), "plain")
+
+    def _add_menu(self, i: int, line: Line) -> QToolButton:
+        add = QToolButton()
+        add.setObjectName("addpart")
+        add.setText("Add")
+        add.setIcon(QIcon(icon("plus", ACCENT, 14)))
+        add.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(add)
+        used = {p.value for p in line.parts if p.kind == "field"}
+        for name, shown in FIELD_NAMES.items():
+            if name not in used:
+                menu.addAction(shown, lambda n=name: self.add_part(i, Part("field", n)))
+        menu.addSeparator()
+        menu.addAction("Your own text", lambda: self.add_part(i, Part("text", "")))
+        add.setMenu(menu)
+        return add

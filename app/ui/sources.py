@@ -9,7 +9,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QAbstractScrollArea, QFileDialog, QFrame, QLabel, QToolButton, QVBoxLayout, QWidget
 
-from app.ui.kit import boxed, button, column, icon_label, label, row, scroll, section
+from app.ui.kit import boxed, button, clear, column, icon_label, label, row, scroll, section
 from app.ui.theme import ACCENT, FAINT, OK, icon
 from app.workspace.groups import SourceGroup
 
@@ -58,9 +58,7 @@ class SourcesPanel(QFrame):
 
     def show_sources(self, sources: Sequence[SourceGroup], out_root: Path | None, reading: bool = False) -> None:
         """While `reading`, the photo counts are not known yet."""
-        while (item := self._items.takeAt(0)) is not None:
-            if w := item.widget():
-                w.deleteLater()
+        clear(self._items)
         for g in sources:
             count = "Reading…" if reading else count_text(g.photos) + (" picked" if g.picked else "")
             self._items.addWidget(self._item(g.folder.name or str(g.folder), count, g))

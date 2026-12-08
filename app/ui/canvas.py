@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QMimeData, QPoint, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor, QDrag, QFont, QHideEvent, QImage, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPainterPath,
     QPaintEvent, QPen, QPixmap, QResizeEvent, QShowEvent,
@@ -76,7 +76,10 @@ class _Press:
     at: QPoint  # content coordinates
     photo: Path | None
     deferred: bool = False  # a press on a selected photo selects it alone on release, unless it drags
-    base: set[Path] = field(default_factory=set)  # kept while a rubber band is drawn with Ctrl/⌘
+    base: set[Path] = field(default_factory=set)  # kept while a rubber band or a circle drag goes on
+    mark: bool | None = None  # a press on a photo's circle: the run it drags over is selected (True) or let go
+    end: Path | None = None  # the last photo a circle drag reached
+    view: QPoint | None = None  # the pointer, in viewport coordinates, for scrolling at the edges
 
 
 class PhotoCanvas(QAbstractScrollArea):
@@ -85,6 +88,8 @@ class PhotoCanvas(QAbstractScrollArea):
     thumbs_wanted = Signal(list)  # list[Path], nearest first
 
     NAME_H, GAP = 26, 12
+    CIRCLE = 38  # the corner of a photo whose press selects it without letting the others go
+    EDGE, SCROLL_MAX = 28, 40  # a drag this close to the top or bottom scrolls, at most this far per tick
     TITLE_H, HEADER_H, HEADER_GAP, SECTION_GAP = 34, 28, 8, 18
     CACHED = 400
 
@@ -112,7 +117,12 @@ class PhotoCanvas(QAbstractScrollArea):
         self._scaled: dict[Path, QPixmap] = {}
         self._asked: set[Path] = set()
         self._press: _Press | None = None
+        self._hover: Path | None = None
         self._band = QRubberBand(QRubberBand.Shape.Rectangle, self.viewport())
+        self.viewport().setMouseTracking(True)
+        self._scroller = QTimer(self)
+        self._scroller.setInterval(30)
+        self._scroller.timeout.connect(self._autoscroll)
 
     # ------------------------------------------------------------------ content
     def set_sections(self, sections: Sequence[Section]) -> None:
@@ -124,6 +134,8 @@ class PhotoCanvas(QAbstractScrollArea):
             self._anchor = None
         if self._current not in self._where:
             self._current = None
+        if self._hover not in self._where:
+            self._hover = None
         self._relayout()
         self._request_near()
         self.viewport().update()
@@ -256,6 +268,11 @@ class PhotoCanvas(QAbstractScrollArea):
                 return photos[i]
         return None
 
+    def circle_rect(self, photo: Path) -> QRect:
+        """The corner of the photo that holds its selection circle, in content coordinates."""
+        cell = self.cell_rect(photo)
+        return QRect(cell.x(), cell.y(), self.CIRCLE, self.CIRCLE)
+
     def section_link_rect(self, si: int) -> QRect | None:
         """The "Select group" link of section `si`, in content coordinates."""
         placed = self._placed[si]
@@ -335,6 +352,16 @@ class PhotoCanvas(QAbstractScrollArea):
             if not ctrl:
                 self.clear_selection()
             return None
+        if self.circle_rect(photo).contains(pos):
+            if shift and self._anchor is not None:
+                self._set_selection(self._selected | self._range(self._anchor, photo))
+            else:
+                self._press = _Press(pos, photo, base=set(self._selected), mark=photo not in self._selected,
+                                     end=photo)
+                self._drag_to(e.position().toPoint())
+                self._anchor = photo
+            self._set_current(photo)
+            return None
         deferred = False
         if shift and self._anchor is not None:
             span = self._range(self._anchor, photo)
@@ -352,29 +379,76 @@ class PhotoCanvas(QAbstractScrollArea):
         return None
 
     def mouseMoveEvent(self, e: QMouseEvent) -> None:  # noqa: N802
-        press = self._press
+        press, view = self._press, e.position().toPoint()
         if press is None:
+            self._hover_at(view)
             return
-        pos = self._content(e)
-        if press.photo is not None:
-            if (pos - press.at).manhattanLength() >= QApplication.startDragDistance():
+        if press.photo is not None and press.mark is None:
+            if (self._content(e) - press.at).manhattanLength() >= QApplication.startDragDistance():
                 self._press = None
                 if press.photo in self._selected:
                     self.start_drag(self.selected())
             return
-        y = e.position().y()
-        if y < 0 or y > self.viewport().height():
-            bar = self.verticalScrollBar()
-            bar.setValue(bar.value() + int(y if y < 0 else y - self.viewport().height()))
-            pos = self._content(e)
-        band = QRect(press.at, pos).normalized()
-        self._band.setGeometry(band.translated(0, -self._top()).intersected(self.viewport().rect()))
-        self._band.show()
-        crossed = {p for p in self._photos_in(band.top(), band.bottom()) if self.cell_rect(p).intersects(band)}
-        self._set_selection(press.base | crossed)
+        self._drag_to(view)
+        if not self._scroller.isActive():
+            self._scroller.start()
+
+    def _drag_to(self, view: QPoint) -> None:
+        """Follows a rubber band or a circle drag to the pointer."""
+        press = self._press
+        assert press is not None
+        press.view = view
+        top = self._top()
+        if press.mark is None:
+            band = QRect(press.at, view + QPoint(0, top)).normalized()
+            self._band.setGeometry(band.translated(0, -top).intersected(self.viewport().rect()))
+            self._band.show()
+            crossed = {p for p in self._photos_in(band.top(), band.bottom()) if self.cell_rect(p).intersects(band)}
+            self._set_selection(press.base | crossed)
+            return
+        inside = QPoint(min(max(view.x(), 0), self.viewport().width() - 1),
+                        min(max(view.y(), 0), self.viewport().height() - 1) + top)
+        press.end = self._photo_at(inside) or press.end
+        assert press.photo is not None and press.end is not None
+        run = self._range(press.photo, press.end)
+        self._set_selection(press.base | run if press.mark else press.base - run)
+
+    def _autoscroll(self) -> None:
+        """Scrolls while a drag is held near the top or bottom edge, so a long run can be reached."""
+        press = self._press
+        if press is None or press.view is None:
+            self._scroller.stop()
+            return
+        y, h = press.view.y(), self.viewport().height()
+        step = int((min(y - self.EDGE, 0) or max(y - (h - self.EDGE), 0)) / 2)
+        bar = self.verticalScrollBar()
+        before = bar.value()
+        bar.setValue(before + max(-self.SCROLL_MAX, min(self.SCROLL_MAX, step)))
+        if bar.value() != before:
+            self._drag_to(press.view)
+
+    def _hover_at(self, view: QPoint) -> None:
+        pos = view + QPoint(0, self._top())
+        photo = self._photo_at(pos)
+        if photo != self._hover:
+            for p in (self._hover, photo):
+                if p is not None:
+                    self.viewport().update(self.cell_rect(p).translated(0, -self._top()))
+            self._hover = photo
+        if photo is not None and self.circle_rect(photo).contains(pos):
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def viewportEvent(self, e: QEvent) -> bool:  # noqa: N802
+        if e.type() == QEvent.Type.Leave and self._hover is not None:
+            old, self._hover = self._hover, None
+            self.viewport().update(self.cell_rect(old).translated(0, -self._top()))
+        return super().viewportEvent(e)
 
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:  # noqa: N802
         press, self._press = self._press, None
+        self._scroller.stop()
         self._band.hide()
         if press is not None and press.deferred and press.photo is not None:
             self._set_selection({press.photo})
@@ -479,6 +553,10 @@ class PhotoCanvas(QAbstractScrollArea):
             p.setPen(QPen(QColor(ACCENT), 3))
             p.drawRoundedRect(QRectF(img).adjusted(1.5, 1.5, -1.5, -1.5), 8, 8)
             _mark(p, QPoint(img.x() + 8, img.y() + 8), ACCENT, "check")
+        elif photo == self._hover:
+            p.setPen(QPen(QColor(PANEL), 2))
+            p.setBrush(QColor(0, 0, 0, 70))
+            p.drawEllipse(QRect(img.x() + 8, img.y() + 8, 22, 22))
         if state == "done":
             _mark(p, QPoint(img.right() - 30, img.y() + 8), OK, "check")
         elif state == "failed":

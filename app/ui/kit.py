@@ -76,6 +76,14 @@ def column(*items: Item, spacing: int = 8, margins: tuple[int, int, int, int] = 
     return lay
 
 
+def clear(lay: QLayout) -> None:
+    """Empties the layout. Each widget leaves its parent before its deferred delete, so the parent may go first."""
+    while (item := lay.takeAt(0)) is not None:
+        if (w := item.widget()) is not None:
+            w.setParent(None)
+            w.deleteLater()
+
+
 def boxed(layout: QLayout, name: str = "panel") -> QFrame:
     f = QFrame()
     f.setObjectName(name)

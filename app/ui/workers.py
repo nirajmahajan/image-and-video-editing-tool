@@ -1,18 +1,23 @@
-"""Work that must stay off the UI thread: the session's scans and changes, and thumbnails."""
+"""Work that must stay off the UI thread: the session's scans and changes, thumbnails and previews."""
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
+
+import numpy as np
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QImage
 
+from app.core.decode import DecodeError
 from app.core.thumbs import ThumbCache, thumbnail
 from app.jobs.plan import PlanError
 from app.ui.theme import to_qimage
+from app.workspace.preview import Previewer
 from app.workspace.session import Session
 
 log = logging.getLogger(__name__)
@@ -166,3 +171,54 @@ class ThumbLoader(QObject):
         except Exception:
             log.exception("Thumbnail failed for %s", path)
             return QImage()
+
+
+class PreviewWorker(QObject):
+    """Draws previews on one thread. Only the newest request is drawn, once no newer one came for `DEBOUNCE`."""
+
+    ready = Signal(int, QImage)  # request number, picture
+    failed = Signal(int, str)  # request number, what to show instead
+    DEBOUNCE = 0.15
+
+    def __init__(self, previewer: Previewer | None = None) -> None:
+        super().__init__()
+        self._previewer = previewer or Previewer()
+        self._cv = threading.Condition()
+        self._job: tuple[int, Callable[[Previewer], np.ndarray]] | None = None
+        self._due = 0.0
+        self._count = 0
+        self._stopped = False
+        self._thread = threading.Thread(target=self._work, name="preview", daemon=True)
+        self._thread.start()
+
+    def request(self, draw: Callable[[Previewer], np.ndarray]) -> int:
+        with self._cv:
+            self._count += 1
+            self._job = (self._count, draw)
+            self._due = time.monotonic() + self.DEBOUNCE
+            self._cv.notify_all()
+            return self._count
+
+    def stop(self) -> None:
+        with self._cv:
+            self._stopped = True
+            self._job = None
+            self._cv.notify_all()
+        self._thread.join()
+
+    def _work(self) -> None:
+        while True:
+            with self._cv:
+                while not self._stopped and (self._job is None or time.monotonic() < self._due):
+                    self._cv.wait(None if self._job is None else max(0.0, self._due - time.monotonic()))
+                if self._stopped or self._job is None:
+                    return
+                number, draw = self._job
+                self._job = None
+            try:
+                self.ready.emit(number, to_qimage(draw(self._previewer)))
+            except DecodeError as e:
+                self.failed.emit(number, str(e))
+            except Exception:
+                log.exception("Preview failed")
+                self.failed.emit(number, "This photo could not be shown.")

@@ -49,6 +49,13 @@ QSS = f"""
 #h1warn {{ font-size: 17px; font-weight: 600; color: {WARN}; }}
 #warnbox {{ background: {WARN_SOFT}; border-radius: 10px; }}
 #divider {{ background: {BORDER}; }}
+#lineitem {{ background: #F7F8FA; border: 1px solid {BORDER}; border-radius: 8px; }}
+#chipbox {{ background: {ACCENT_SOFT}; border-radius: 6px; }}
+#chiptext {{ color: {ACCENT_DARK}; font-size: 13px; }}
+QLineEdit#chipedit {{ border-radius: 6px; padding: 3px 6px; min-height: 18px; font-size: 13px; }}
+QToolButton#addpart {{ border: 1px dashed {LINE}; border-radius: 6px; padding: 3px 8px; color: {ACCENT};
+    background: {PANEL}; }}
+QToolButton#addpart::menu-indicator {{ image: none; width: 0; }}
 *:disabled {{ color: {FAINT}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: #F6F7F9; border-color: {BORDER}; }}
 QPushButton {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 7px 14px; }}
@@ -67,6 +74,8 @@ QToolButton#tab:disabled {{ color: {FAINT}; }}
 #segbox {{ background: #E8EBEF; border-radius: 8px; }}
 QToolButton#icon {{ border: none; background: transparent; padding: 3px; border-radius: 6px; }}
 QToolButton#icon:hover {{ background: #EEF0F3; }}
+QToolButton#more {{ border: none; background: transparent; color: {ACCENT}; padding: 4px 0; font-weight: 600; }}
+QToolButton#more:disabled {{ color: {FAINT}; }}
 QComboBox, QLineEdit {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 6px 10px;
     min-height: 22px; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
@@ -146,6 +155,9 @@ ICONS = {
               '<path d="M8.5 12l2.5 2.5 4.5-5"/>',
     "chev": '<path d="M9 6l6 6-6 6"/>',
     "chev-left": '<path d="M15 6l-6 6 6 6"/>',
+    "up": '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    "down": '<path d="M12 5v14M6 13l6 6 6-6"/>',
+    "trash": '<path d="M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13"/>',
     "drop": '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/>',
     "edit": '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
     "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',

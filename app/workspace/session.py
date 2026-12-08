@@ -77,6 +77,9 @@ class Snapshot:
     bytes_needed: int | None
     bytes_free: int | None
     out_root: Path | None
+    preset: str
+    owner: str
+    session_place: str | None  # one place for every photo, or None for Auto
 
 
 def device_name(p: Probe) -> str | None:
@@ -307,7 +310,8 @@ class Session:
                                 self.settings.date_format),
             without_place=len(groups.none), without_date=sum(1 for p in infos if not p.date),
             others=len(self._others), bytes_needed=needed, bytes_free=free,
-            out_root=self.scan.out_root if self.scan else None)
+            out_root=self.scan.out_root if self.scan else None, preset=self.prefs.preset, owner=self.prefs.owner,
+            session_place=self.overrides["place"].session)
 
     def _estimate_job(self, s: Shot) -> PhotoJob:
         own = self.scan.probes[s.src]  # type: ignore[union-attr]

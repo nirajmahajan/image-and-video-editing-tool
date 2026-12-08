@@ -7,19 +7,19 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QStackedWidget, QToolButton, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QLabel, QProgressBar, QStackedWidget, QToolButton, QWidget
 
 from app.ui.kit import boxed, button, column, combo, label, row
+from app.ui.settings_panel import SettingsPanel
 from app.ui.sources import SourcesPanel, count_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
 from app.ui.views import PhotosPanel
-from app.ui.workers import Change, SessionWorker, ThumbLoader
+from app.ui.workers import Change, PreviewWorker, SessionWorker, ThumbLoader
 from app.workspace.groups import source_groups
-from app.workspace.prefs import PRESETS
+from app.workspace.prefs import PRESETS, preset_changed
 from app.workspace.session import Snapshot
 
 MIN_SIZE = (1180, 700)
-SETTINGS_WIDTH = 330
 
 
 def size_text(n: int) -> str:
@@ -38,9 +38,9 @@ def space_text(needed: int | None, free: int | None) -> tuple[str, bool]:
 
 
 class MainWindow(QWidget):
-    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader) -> None:
+    def __init__(self, worker: SessionWorker, thumbs: ThumbLoader, previews: PreviewWorker) -> None:
         super().__init__()
-        self.worker, self.thumbs = worker, thumbs
+        self.worker, self.thumbs, self.previews = worker, thumbs, previews
         self.snap: Snapshot | None = None
         self.inputs: list[Path] = []
         self.scanning = False
@@ -55,8 +55,7 @@ class MainWindow(QWidget):
         self.centre.addWidget(self._drop_zone())
         self.photos = PhotosPanel(worker, thumbs)
         self.centre.addWidget(self.photos)
-        self.settings = boxed(column(), "panel")
-        self.settings.setFixedWidth(SETTINGS_WIDTH)
+        self.settings = SettingsPanel(previews)
         body = row(self.sources, self.centre, self.settings, spacing=14, margins=(14, 14, 14, 14))
         body.setStretch(1, 1)
         self.setLayout(column(self._top_bar(), body, self._bottom_bar(), spacing=0))
@@ -67,7 +66,19 @@ class MainWindow(QWidget):
         worker.snapshot.connect(self.show_snapshot)
         worker.scan_progress.connect(self.show_progress)
         worker.failed.connect(self.show_failure)
+        self._connect_settings()
         self._refresh()
+        worker.submit(lambda s: None)  # the first snapshot carries the remembered settings
+
+    def _connect_settings(self) -> None:
+        panel, submit = self.settings, self.worker.submit
+        self.photos.current_photo.connect(panel.show_photo)
+        panel.settings_changed.connect(lambda changes: submit(lambda s: s.update_settings(**changes)))
+        panel.owner_changed.connect(lambda text: submit(lambda s: s.set_value("owner", "session", text or None)))
+        panel.session_place_changed.connect(lambda text: submit(lambda s: s.set_value("place", "session", text)))
+        panel.place_wanted.connect(lambda path: self.photos.ask_place([path]))
+        panel.date_wanted.connect(lambda path: self.photos.ask_date([path]))
+        self.preset.activated.connect(lambda i: submit(lambda s: s.apply_preset(list(PRESETS)[i])))
 
     # ------------------------------------------------------------------ building
     def _top_bar(self) -> QFrame:
@@ -80,6 +91,7 @@ class MainWindow(QWidget):
             tab.setEnabled(on)
         self.preset = combo(*PRESETS)
         self.preset.setMinimumWidth(190)
+        self.preset.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         bar = boxed(row(label(APP_TITLE, "app"), 28, self.photos_tab, self.videos_tab, None,
                         label("Preset", "muted"), self.preset, spacing=18, margins=(20, 0, 16, 0)), "topbar")
         bar.setFixedHeight(54)
@@ -172,7 +184,15 @@ class MainWindow(QWidget):
         self.inputs = [p for g in snap.sources for p in g.paths]
         self.sources.show_sources(snap.sources, snap.out_root)
         self.photos.show_snapshot(snap)
+        self.settings.show_snapshot(snap)
+        self._show_preset(snap)
         self._refresh()
+
+    def _show_preset(self, snap: Snapshot) -> None:
+        for i, name in enumerate(PRESETS):
+            changed = name == snap.preset and preset_changed(snap.settings, name)
+            self.preset.setItemText(i, f"{name} (changed)" if changed else name)
+        self.preset.setCurrentIndex(list(PRESETS).index(snap.preset) if snap.preset in PRESETS else 0)
 
     def show_progress(self, done: int, total: int) -> None:
         self.status.setText(f"Reading {done:,} of {total:,}…")
