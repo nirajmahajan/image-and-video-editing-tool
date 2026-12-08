@@ -9,7 +9,8 @@ import pytest
 import rawpy
 from PIL import Image
 
-from app.core.encode import GRID, ONE, Mode, _differs_from_srgb, encode, png, tiles
+from app.core.encode import GRID, ONE, Mode, _differs_from_srgb, _scoring_space, encode, png, tiles
+from tests.conftest import allocated_peak
 from app.core.icc import ADOBE_RGB_ICC, DISPLAY_P3_ICC, SRGB_ICC
 
 
@@ -124,3 +125,16 @@ def test_gray_and_sixteen_bit_auto():
         assert im.mode == "L"
     deep = (scene(1100, 700).astype(np.uint16) * 257)
     assert encode(deep, None, Mode.AUTO).worst >= 90
+
+
+def test_scoring_space_makes_no_whole_image_temporaries():
+    deep = np.full((3000, 4000, 3), 40000, np.uint16)
+    reference = _scoring_space(deep, DISPLAY_P3_ICC)[0]
+    assert reference.dtype == np.uint8 and reference.shape == deep.shape
+    assert allocated_peak(lambda: _scoring_space(deep, DISPLAY_P3_ICC)) < 2 * reference.nbytes
+
+
+def test_scoring_space_rounds_sixteen_bit_to_nearest():
+    deep = np.array([[[0, 128, 129], [257, 32896, 65535]]], np.uint16)
+    np.testing.assert_array_equal(_scoring_space(deep, None)[0], [[[0, 0, 1], [1, 128, 255]]])
+

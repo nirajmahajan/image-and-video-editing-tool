@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shutil
+import tracemalloc
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -16,6 +17,16 @@ from app.core.exiftool import ExifTool
 TESTS = Path(__file__).resolve().parent
 CACHE = TESTS / ".cache"
 PINS = json.loads((TESTS / "fixtures" / "raws.json").read_text())
+
+
+def allocated_peak(fn: Callable[[], object]) -> int:
+    """Peak bytes that Python and numpy held while `fn` ran, above what was held before."""
+    tracemalloc.start()
+    try:
+        fn()
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
 
 
 def _sha256(path: Path) -> str:

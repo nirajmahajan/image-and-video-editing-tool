@@ -19,6 +19,7 @@ from app.core.settings import Mode
 GRID: tuple[float, ...] = tuple(round(1.04**k, 6) for k in range(-30, 29))
 ONE = GRID.index(1.0)
 TILE, ALIGN, WORST_TILES = 1024, 16, 8
+BAND_ROWS = 256  # rows converted at a time, so no conversion holds a whole-image temporary
 THUMBNAIL_SIDE = 160
 
 Tile = tuple[int, int, int, int]  # x, y, width, height
@@ -137,21 +138,27 @@ def _auto(pixels: np.ndarray, icc: bytes | None, pass_mark: float) -> Encoded:
 
 def _decode_jpeg(data: bytes) -> np.ndarray:
     with Image.open(io.BytesIO(data)) as im:
-        return np.asarray(im.convert("RGB"))
+        return np.asarray(im if im.mode == "RGB" else im.convert("RGB"))
 
 
 def _scoring_space(pixels: np.ndarray, icc: bytes | None) -> tuple[np.ndarray, Callable[[np.ndarray], np.ndarray]]:
     """8-bit sRGB reference, and the conversion that puts a decoded candidate in the same space."""
-    eight = pixels if pixels.dtype == np.uint8 else ((pixels.astype(np.uint32) + 128) // 257).astype(np.uint8)
-    rgb = np.repeat(eight[..., None], 3, axis=2) if eight.ndim == 2 else eight
-    if icc is None or pixels.ndim == 2 or not _differs_from_srgb(icc):
-        return np.ascontiguousarray(rgb), lambda decoded: decoded
-    transform = _to_srgb(icc)
+    transform = None if icc is None or pixels.ndim == 2 or not _differs_from_srgb(icc) else _to_srgb(icc)
 
     def convert(a: np.ndarray) -> np.ndarray:
-        return np.asarray(ImageCms.applyTransform(Image.fromarray(a), transform))
+        if a.dtype == np.uint8 and a.ndim == 3 and transform is None:
+            return np.ascontiguousarray(a)
+        out = np.empty((*a.shape[:2], 3), np.uint8)
+        for y in range(0, a.shape[0], BAND_ROWS):
+            band = a[y:y + BAND_ROWS]
+            if band.dtype != np.uint8:
+                band = ((band.astype(np.uint32) + 128) // 257).astype(np.uint8)
+            if transform is not None:
+                band = np.asarray(ImageCms.applyTransform(Image.fromarray(np.ascontiguousarray(band)), transform))
+            out[y:y + BAND_ROWS] = band if band.ndim == 3 else band[..., None]
+        return out
 
-    return convert(np.ascontiguousarray(rgb)), convert
+    return convert(pixels), convert
 
 
 @cache

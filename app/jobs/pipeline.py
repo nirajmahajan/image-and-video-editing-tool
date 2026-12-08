@@ -99,6 +99,7 @@ def _process(job: PhotoJob, settings: Settings, et: ExifTool, part: Path,
         return KEPT, None
 
     pixels, icc = decoded.pixels, decoded.icc
+    del decoded  # a resized or drawn copy replaces these pixels; holding both would raise the peak
     if "resize" in steps:
         pixels = resize(pixels, settings.resize)
     if "stamp" in steps or "frame" in steps:

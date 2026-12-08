@@ -123,15 +123,21 @@ def old_tool_frame(pixels: np.ndarray) -> bool:
 
     The bands were added around the photo, so the width is solved from the framed size.
     """
-    eight = pixels if pixels.dtype == np.uint8 else (pixels >> 8).astype(np.uint8)
-    gray = eight.mean(axis=2) if eight.ndim == 3 else eight.astype(np.float64)
-    h, w = gray.shape
+    h, w = pixels.shape[:2]
     for x in range(2, min(w, h) // 300 + 3):
         if (min(w, h) - 4 * x) // 300 + 2 != x or min(w, h) <= 4 * x:
             continue
-        white = np.concatenate([gray[:x].ravel(), gray[-x:].ravel(), gray[:, :x].ravel(), gray[:, -x:].ravel()])
-        inner = gray[x:-x, x:-x]
-        black = np.concatenate([inner[:x].ravel(), inner[-x:].ravel(), inner[:, :x].ravel(), inner[:, -x:].ravel()])
-        if np.percentile(white, 5) >= 200 and np.percentile(black, 95) <= 60:
+        inner = pixels[x:-x, x:-x]
+        if (np.percentile(_border_gray(pixels, x), 5) >= 200
+                and np.percentile(_border_gray(inner, x), 95) <= 60):
             return True
     return False
+
+
+def _border_gray(pixels: np.ndarray, x: int) -> np.ndarray:
+    """The 8-bit gray levels of the outer `x` px on each side; only these strips are converted."""
+    strips = []
+    for strip in (pixels[:x], pixels[-x:], pixels[:, :x], pixels[:, -x:]):
+        eight = strip if strip.dtype == np.uint8 else (strip >> 8).astype(np.uint8)
+        strips.append((eight.mean(axis=2) if eight.ndim == 3 else eight.astype(np.float64)).ravel())
+    return np.concatenate(strips)

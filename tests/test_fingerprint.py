@@ -10,6 +10,7 @@ from app.core.fingerprint import (
 )
 from app.core.native import jpegli_encode
 from app.core.probe import probe
+from tests.conftest import allocated_peak
 
 
 def scene(w: int = 320, h: int = 240, seed: int = 0) -> np.ndarray:
@@ -78,7 +79,14 @@ def test_grid_tables_distinct_and_independent_of_the_image():
 
 def test_old_tool_frame_detected(fixtures_dir):
     with Image.open(fixtures_dir / "old_tool/classic.jpg") as im:
-        assert old_tool_frame(np.asarray(im.convert("RGB")))
+        framed = np.asarray(im.convert("RGB"))
+    assert old_tool_frame(framed)
+    assert old_tool_frame(framed.astype(np.uint16) * 257)
+
+
+def test_old_tool_frame_reads_only_the_borders():
+    deep = np.full((4000, 6000, 3), 30000, np.uint16)
+    assert allocated_peak(lambda: old_tool_frame(deep)) < deep.nbytes / 20
 
 
 def test_plain_photo_not_old_tool(fixtures_dir):
