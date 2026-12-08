@@ -1,0 +1,44 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/src
+            build/downloads
+          key: sources-${{ runner.os }}-${{ hashFiles('native/build.py', 'tools/fetch.py') }}
+
+      - uses: actions/cache@v6
+        with:
+          path: tests/.cache
+          key: fixtures-${{ hashFiles('tests/fixtures/raws.json') }}
+
+      - run: uv sync --locked
+      - run: uv run --no-sync python native/build.py
+      - run: uv run --no-sync python tools/fetch.py
+      - run: uv run --no-sync pytest -q -n 2

@@ -1,0 +1,118 @@
+"""Downloads the pinned ExifTool, place database and fonts into app/_vendor/."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VENDOR = ROOT / "app" / "_vendor"
+DOWNLOADS = ROOT / "build" / "downloads"
+
+NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts"
+OFL = "https://raw.githubusercontent.com/notofonts"
+
+
+def unpack_exiftool_tar(archive: Path, dest: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp, tarfile.open(archive) as tar:
+        tar.extractall(tmp, filter="data")
+        top = Path(tmp) / "Image-ExifTool-13.66"
+        shutil.copy2(top / "exiftool", dest / "exiftool")
+        shutil.copytree(top / "lib", dest / "lib")
+
+
+def unpack_exiftool_zip(archive: Path, dest: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive) as z:
+        z.extractall(tmp)
+        top = Path(tmp) / "exiftool-13.66_64"
+        shutil.copy2(top / "exiftool(-k).exe", dest / "exiftool.exe")
+        shutil.copytree(top / "exiftool_files", dest / "exiftool_files")
+
+
+def unpack_geolocation(archive: Path, dest: Path) -> None:
+    with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive) as z:
+        z.extractall(tmp)
+        shutil.copytree(Path(tmp) / "Geolocation500", dest, dirs_exist_ok=True)
+
+
+def copy_as(name: str) -> Callable[[Path, Path], None]:
+    return lambda archive, dest: shutil.copy2(archive, dest / name)
+
+
+@dataclass(frozen=True)
+class Asset:
+    folder: str
+    url: str
+    sha256: str
+    unpack: Callable[[Path, Path], None]
+    platform: str | None = None
+
+
+ASSETS = (
+    Asset("exiftool", "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.66.tar.gz/download",
+          "be9c8de50a16c122b19737d3793db9c4b8846aaaa6443f75ad358e3b405e3acc", unpack_exiftool_tar, "darwin"),
+    Asset("exiftool", "https://sourceforge.net/projects/exiftool/files/exiftool-13.66_64.zip/download",
+          "b9c8cefa6884698f645bca9f676596c9f06840b25261f43f32dd2b823856788c", unpack_exiftool_zip, "win32"),
+    Asset("geo", "https://exiftool.org/Geolocation500-20261203.zip",
+          "af1ff58947ec6215e6fd57d4df3587679101c747751d8a523d98a587d6fb4abf", unpack_geolocation),
+    Asset("fonts", f"{NOTO}/NotoSans/hinted/ttf/NotoSans-Regular.ttf",
+          "478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823", copy_as("NotoSans-Regular.ttf")),
+    Asset("fonts", f"{NOTO}/NotoSans/hinted/ttf/NotoSans-Bold.ttf",
+          "1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913", copy_as("NotoSans-Bold.ttf")),
+    Asset("fonts", f"{NOTO}/NotoSansDevanagari/hinted/ttf/NotoSansDevanagari-Regular.ttf",
+          "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313",
+          copy_as("NotoSansDevanagari-Regular.ttf")),
+    Asset("fonts", f"{NOTO}/NotoSansDevanagari/hinted/ttf/NotoSansDevanagari-Bold.ttf",
+          "6a09c8d797cfc803d32cdc731e809424d74cbaff59f503de34ade421a08e5bc2",
+          copy_as("NotoSansDevanagari-Bold.ttf")),
+    Asset("fonts", f"{OFL}/latin-greek-cyrillic/ffaec0a756877220dbf718ce08b8479a0be82479/OFL.txt",
+          "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a", copy_as("OFL-NotoSans.txt")),
+    Asset("fonts", f"{OFL}/devanagari/7810f785f3e530048852cd14c226e8b3d3b4654f/OFL.txt",
+          "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331",
+          copy_as("OFL-NotoSansDevanagari.txt")),
+)
+
+
+def download(asset: Asset) -> Path:
+    cached = DOWNLOADS / asset.sha256
+    if cached.exists() and hashlib.sha256(cached.read_bytes()).hexdigest() == asset.sha256:
+        return cached
+    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    print(f"downloading {asset.url}", flush=True)
+    request = urllib.request.Request(asset.url, headers={"User-Agent": "ivet-fetch"})
+    with urllib.request.urlopen(request, timeout=120) as response:
+        data = response.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != asset.sha256:
+        sys.exit(f"{asset.url}: SHA-256 {digest}, expected {asset.sha256}")
+    cached.write_bytes(data)
+    return cached
+
+
+def main() -> None:
+    wanted = [a for a in ASSETS if a.platform in (None, sys.platform)]
+    stamp = hashlib.sha256("".join(a.sha256 for a in wanted).encode()).hexdigest()
+    marker = VENDOR / ".stamp"
+    if marker.exists() and marker.read_text() == stamp:
+        print("app/_vendor is up to date")
+        return
+    archives = [(a, download(a)) for a in wanted]
+    shutil.rmtree(VENDOR, ignore_errors=True)
+    for asset, archive in archives:
+        dest = VENDOR / asset.folder
+        dest.mkdir(parents=True, exist_ok=True)
+        asset.unpack(archive, dest)
+    marker.write_text(stamp)
+    print(f"unpacked {len(wanted)} assets into app/_vendor")
+
+
+if __name__ == "__main__":
+    main()
