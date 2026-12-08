@@ -315,16 +315,17 @@ The user never picks a batch size or worker count.
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Three ways to view the photos, switchable above the grid.** All three assign places (and other stamp fields) the same way.
+**Four ways to view the photos, switchable above the grid.** All four assign places (and other stamp fields) the same way.
 
 | View | Shows | Assigning |
 |---|---|---|
 | Grid | All photos as thumbnails with badges | Click, Ctrl/⌘-click or drag a rubber band to select, then "Set place…" |
 | Folder | The input folder tree, each folder with its photo count and the place it gives its photos | Pick a folder (or several) and "Set place…": every photo inside gets it unless a deeper folder or the photo itself has its own. Clearing it reverts to the session default. |
 | Timeline | All photos sorted by capture time, with date headers. A gap of several hours between consecutive photos starts a new visual group, so trips and outings stand out. | Drag across a run of photos (or shift-click the first and last, or click a group header to take the whole group), then "Set place…" |
+| Places | Every place in the session in three groups, in this order: found in the photos (GPS, the file's own location, guessed), added by you (including places saved in earlier sessions), and no place. Picking one shows its photos; guessed photos are shown apart, at the top. | Select photos and "Set place…", or drag them onto a place in the list. "Rename…" gives all of a place's photos your own name for it. "Remove" takes your place off and the photos fall back to the next source (§6.5). "Looks right" accepts the guessed photos. |
 
 **"Set place…" box**
-- Free text, with suggestions from recently used places and the place names the offline lookup found in this session.
+- Free text, with your own places (this session's and saved earlier) listed apart from the places found in the photos.
 - An "Auto (from GPS)" option removes the override.
 
 **Session default:** a single control at the top of the Stamp panel: Auto (from GPS) / custom text for all photos.

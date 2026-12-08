@@ -61,6 +61,12 @@ QSS = f"""
 #hint {{ background: #EEF3EE; border-radius: 8px; }}
 #selbar {{ background: {ACCENT_SOFT}; border-radius: 10px; }}
 #strong {{ font-weight: 600; }}
+#strongwarn {{ font-weight: 600; color: {WARN}; }}
+#smallwarn {{ color: {WARN}; font-size: 12px; }}
+#placeitem {{ background: transparent; border-radius: 8px; }}
+#placeon {{ background: {ACCENT_SOFT}; border-radius: 8px; }}
+#warnbox {{ background: {WARN_SOFT}; border-radius: 10px; }}
+#divider {{ background: {BORDER}; }}
 *:disabled {{ color: {FAINT}; }}
 QLineEdit:disabled, QComboBox:disabled {{ background: #F6F7F9; border-color: {BORDER}; }}
 QPushButton {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 7px 14px; }}
@@ -126,6 +132,8 @@ ICONS = {
               '<path d="M8.5 12l2.5 2.5 4.5-5"/>',
     "chev": '<path d="M9 6l6 6-6 6"/>',
     "drop": '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 15.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2.5"/>',
+    "edit": '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>',
+    "undo": '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
 }
 
 
@@ -417,13 +425,38 @@ class PhotoGrid(QWidget):
         p.end()
 
 
+class SmallGrid(PhotoGrid):
+    CELL, GAP = 104, 10
+
+
 # ---------------------------------------------------------------- the window
 
 @dataclass
 class State:
-    view: str = "grid"  # grid, folders, timeline, empty
+    view: str = "grid"  # grid, folders, timeline, places, empty
     running: bool = False
     selected: int = 0
+    place: str = ""  # the place picked in the Places view
+    photo_place: tuple[str, str] = ("Pune, Maharashtra", "From GPS")  # the preview's place and where it came from
+
+
+@dataclass
+class Place:
+    key: str
+    name: str
+    count: str
+    note: str
+    warn: str = ""
+
+
+FOUND = [Place("pune", "Pune, Maharashtra", "22", "From GPS"),
+         Place("khandala", "Khandala, Maharashtra", "6", "From GPS"),
+         Place("lonavala", "Lonavala, Maharashtra", "37", "From GPS", "5 guessed")]
+YOURS = [Place("goa", "Goa", "31", "Folder “Goa trip”"),
+         Place("oldgoa", "Old Goa, Goa", "23", "Folder “Old Goa churches”"),
+         Place("aaji", "Aaji's house, Pune", "9", "Photos you picked"),
+         Place("sinhagad", "Sinhagad Fort", "", "Saved earlier")]
+NO_PLACE = Place("none", "No place", "12", "Stamp has no place line")
 
 
 class FrameTile(QFrame):
@@ -501,10 +534,10 @@ class CornerPicker(QFrame):
 PREVIEW_HEIGHT = 200
 
 
-def preview_pixmap(photo: Photo, frame: str, width: int, close_up: bool = False) -> QPixmap:
+def preview_pixmap(photo: Photo, frame: str, width: int, place: str, close_up: bool = False) -> QPixmap:
     """The selected photo as it will come out; the close-up shows the stamp's corner at full output size."""
-    a = photo.pixels
-    out, _ = compose(a, None, ("© RVM", "Pune, Maharashtra", "2 Nov 2024"), StampStyle(), FrameStyle(kind=frame))
+    lines = ("© RVM", place, "2 Nov 2024") if place else ("© RVM", "2 Nov 2024")
+    out, _ = compose(photo.pixels, None, lines, StampStyle(), FrameStyle(kind=frame))
     if close_up:
         h, w = out.shape[:2]
         cw, ch = round(width * 1.6), round(width * 1.6 * 2 / 3)
@@ -585,10 +618,14 @@ class Window(QWidget):
         if self.state.view == "empty":
             lay.addWidget(self.drop_zone(), 1)
             return boxed(lay)
-        view = {"grid": 0, "folders": 1, "timeline": 2}[self.state.view]
-        lay.addLayout(row(segmented([("Grid", "grid"), ("Folders", "tree"), ("Timeline", "timeline")], view),
-                          None, label(("140 photos", "2 folders, 140 photos", "140 photos, oldest first")[view],
-                                      "muted"), spacing=8))
+        view = {"grid": 0, "folders": 1, "timeline": 2, "places": 3}[self.state.view]
+        lay.addLayout(row(segmented([("Grid", "grid"), ("Folders", "tree"), ("Timeline", "timeline"),
+                                     ("Places", "pin")], view), None,
+                          label(("140 photos", "2 folders, 140 photos", "140 photos, oldest first",
+                                 "140 photos in 6 places")[view], "muted"), spacing=8))
+        if self.state.view == "places":
+            lay.addLayout(row(self.place_list(), self.vline(), self.place_detail(), spacing=16), 1)
+            return boxed(lay)
         selected = sum(p.selected for p in self.photos) if view != 1 else 1
         if selected and not self.state.running:
             what = f"{selected} selected" if view != 1 else "Folder “Beach” selected"
@@ -635,7 +672,7 @@ class Window(QWidget):
         t.setRootIsDecorated(True)
         rows = [
             ("Diwali 2024", "86", "From each photo's GPS", "GPS", "1–3 Nov 2024", [
-                ("Day 1 — Pune", "40", "Pune, Maharashtra", "This folder", "1 Nov 2024", []),
+                ("Day 1 — Pune", "40", "From each photo's GPS", "GPS", "1 Nov 2024", []),
                 ("Day 2 — Lonavala", "46", "From each photo's GPS", "GPS", "2–3 Nov 2024", []),
             ]),
             ("Goa trip", "54", "Goa", "This folder", "18–22 Dec 2024", [
@@ -687,6 +724,74 @@ class Window(QWidget):
         w.setLayout(lay)
         return w
 
+    def vline(self) -> QFrame:
+        f = QFrame()
+        f.setObjectName("divider")
+        f.setFixedWidth(1)
+        return f
+
+    def place_item(self, place: Place) -> QFrame:
+        on = place.key == self.state.place
+        missing = place is NO_PLACE
+        sub_line = row(label(place.note, "small"), *([label("·", "small"), label(place.warn, "smallwarn")]
+                                                      if place.warn else []), None, spacing=4)
+        name = label(place.name, "strongwarn" if missing else ("strong" if on else None))
+        lay = row(icon_label("pin", WARN if missing else (ACCENT if place.count else FAINT), 18),
+                  column(name, sub_line, spacing=1), None, label(place.count, "warn" if missing else "muted"),
+                  spacing=10, margins=(10, 7, 12, 7))
+        return boxed(lay, "placeon" if on else "placeitem")
+
+    def place_list(self) -> QWidget:
+        add = button("Add", "plus", "flat", ACCENT)
+        lay = column(section("Found in the photos"), *[self.place_item(p) for p in FOUND], 12,
+                     row(section("Added by you"), None, add), *[self.place_item(p) for p in YOURS], 12,
+                     section("Not set"), self.place_item(NO_PLACE), None, spacing=4)
+        w = QWidget()
+        w.setLayout(lay)
+        w.setFixedWidth(250)
+        return w
+
+    def place_header(self, name: str, detail: str, missing: bool, *actions: QWidget) -> QVBoxLayout:
+        return column(row(icon_label("pin", WARN if missing else ACCENT, 22), label(name, "h1"), None, *actions,
+                          spacing=8),
+                      label(detail, "muted", wrap=True), spacing=4)
+
+    def place_detail(self) -> QWidget:
+        key, photos = self.state.place, self.photos
+        lay = column(spacing=12)
+        selected = sum(p.selected for p in photos)
+        if key == "none":
+            lay.addLayout(self.place_header("No place", "These 12 photos have no GPS, and no place was set for "
+                                                        "them. Their stamp has no place line.", True))
+            if selected:
+                bar = row(label(f"{selected} selected", "strong"), 8, button("Set place…", "pin"),
+                          button("Set date…", "calendar"), None, self.link("Clear"), spacing=8, margins=(14, 8, 8, 8))
+                lay.addWidget(boxed(bar, "selbar"))
+            body = column(SmallGrid(photos[6:18]), 4,
+                          row(icon_label("pin", MUTED, 16), label("Tip: you can also drag photos onto a place on "
+                                                                  "the left.", "small"), None, spacing=6),
+                          None, spacing=8)
+        elif key == "lonavala":
+            lay.addLayout(self.place_header("Lonavala, Maharashtra", "37 photos: 32 from GPS, 5 guessed.", False,
+                                            button("Rename…", "edit")))
+            guess = column(row(icon_label("alert", WARN, 18), label("Please check these", "strongwarn"), None,
+                               button("Looks right", "check"), button("Set place…", "pin"), spacing=8),
+                           label("They have no GPS. Each was taken within 2 hours of a photo here, so it borrows "
+                                 "this place.", "small", wrap=True), spacing=6, margins=(14, 10, 10, 12))
+            body = column(section("Guessed  ·  5 photos"), boxed(guess, "warnbox"), SmallGrid(photos[18:23]), 10,
+                          section("From GPS  ·  32 photos"), SmallGrid(photos[23:36]), None, spacing=10)
+        else:
+            lay.addLayout(self.place_header("Goa", "31 photos. You set it on the folder “Goa trip”. Remove gives "
+                                                   "these photos back their GPS place.", False,
+                                            button("Rename…", "edit"), button("Remove", "undo")))
+            body = column(SmallGrid(photos[:31]), None, spacing=8)
+        inner = QWidget()
+        inner.setLayout(body)
+        lay.addWidget(self.scroll(inner), 1)
+        w = QWidget()
+        w.setLayout(lay)
+        return w
+
     # right ---------------------------------------------------------------
     def settings_panel(self) -> QFrame:
         top = column(spacing=10, margins=(16, 16, 16, 6))
@@ -700,13 +805,14 @@ class Window(QWidget):
             pv.setFixedHeight(PREVIEW_HEIGHT)
             pv.setAlignment(Qt.AlignmentFlag.AlignCenter)
             pv.setStyleSheet("background: #F4F5F7; border-radius: 6px;")
-            pv.setPixmap(preview_pixmap(photo, "classic", 298, close_up))
+            place, source = self.state.photo_place
+            pv.setPixmap(preview_pixmap(photo, "classic", 298, place, close_up))
             top.addWidget(pv)
-            for icon_name, value, source in (("pin", "Pune, Maharashtra", "From GPS"),
-                                             ("calendar", "2 Nov 2024, 9:14", "From the camera")):
-                top.addLayout(row(icon_label(icon_name, ACCENT, 18), column(label(value), label(source, "small"),
-                                                                             spacing=0),
-                                  None, self.link("Change"), spacing=10))
+            for icon_name, value, source, missing in (("pin", place or "No place", source, not place),
+                                                      ("calendar", "2 Nov 2024, 9:14", "From the camera", False)):
+                top.addLayout(row(icon_label(icon_name, WARN if missing else ACCENT, 18),
+                                  column(label(value, "warn" if missing else None), label(source, "small"), spacing=0),
+                                  None, self.link("Set" if missing else "Change"), spacing=10))
         if self.state.running:
             lock = row(icon_label("alert", MUTED, 16), label("Settings are locked until the photos are done.", "small",
                                                              wrap=True), spacing=8)
@@ -791,24 +897,21 @@ def dialog_frame(title: str, body: QVBoxLayout, buttons: list[QPushButton], widt
     return f
 
 
-def set_place_dialog() -> QFrame:
-    entry = QLineEdit("Goa")
-    suggestions = column(spacing=0)
-    for text, note, on in (("Goa", "used recently", True), ("Panaji, Goa", "found in these photos", False),
-                           ("Calangute, Goa", "found in these photos", False),
-                           ("Old Goa, Goa", "used recently", False)):
-        r = row(icon_label("pin", ACCENT if on else MUTED, 16), label(text), None, label(note, "small"),
-                spacing=8, margins=(10, 8, 10, 8))
-        item = boxed(r, "source" if on else "plain")
-        if on:
-            item.setStyleSheet(f"#source {{ background: {ACCENT_SOFT}; border: none; border-radius: 8px; }}")
-        suggestions.addWidget(item)
-    auto = row(icon_label("pin", MUTED, 16), label("Use the place from GPS instead", "link"), None, spacing=8,
-               margins=(10, 6, 10, 0))
-    body = column(label("Type a place, or pick one. It goes on the stamp of the 5 selected photos.", "muted",
-                        wrap=True), entry, suggestions, auto, spacing=10)
-    return dialog_frame("Set place for 5 photos", body, [button("Cancel"), button("Set place", None, "primary")],
-                        460)
+def set_place_dialog(count: int) -> QFrame:
+    entry = QLineEdit()
+    entry.setPlaceholderText("Type a new place, or pick one below")
+
+    def choice(place: Place, on: bool) -> QFrame:
+        r = row(icon_label("pin", ACCENT if on else MUTED, 16), label(place.name, "strong" if on else None), None,
+                label(f"{place.count} photos" if place.count else place.note, "small"), spacing=8,
+                margins=(10, 7, 10, 7))
+        return boxed(r, "placeon" if on else "placeitem")
+
+    body = column(label(f"It goes on the stamp of the {count} selected photos.", "muted", wrap=True), entry, 6,
+                  section("Added by you"), *[choice(p, p.key == "aaji") for p in YOURS], 8,
+                  section("Found in the photos"), *[choice(p, False) for p in FOUND], spacing=4)
+    return dialog_frame(f"Set place for {count} photos", body,
+                        [button("Cancel"), button("Set place", None, "primary")], 460)
 
 
 def done_dialog() -> QFrame:
@@ -893,7 +996,18 @@ def render(photos: list[Photo], size: QSize, suffix: str = "", only: tuple[str, 
     ps[6].badges = ("no place",)
     timeline = shot("4-timeline", State(view="timeline", selected=6), ps)
     if not only:
-        with_dialog(timeline, set_place_dialog()).save(str(OUT / f"5-set-place{suffix}.png"))
+        with_dialog(timeline, set_place_dialog(5)).save(str(OUT / f"5-set-place{suffix}.png"))
+
+    ps = fresh()
+    for i in (6, 8, 9, 13):
+        ps[i].selected = True
+    shot("8-places-no-place", State(view="places", place="none", selected=6, photo_place=("", "No GPS in this photo")),
+         ps)
+    ps = fresh()
+    shot("9-places-guessed", State(view="places", place="lonavala", selected=18,
+                                   photo_place=("Lonavala, Maharashtra", "Guessed from a nearby photo")), ps)
+    shot("10-places-yours", State(view="places", place="goa", selected=2,
+                                  photo_place=("Goa", "You set it on its folder")), ps)
 
     ps = fresh()
     for p in ps[:9]:
@@ -921,7 +1035,7 @@ def main() -> None:
         make_photos()
     photos = sample_photos()
     render(photos, QSize(1440, 900))
-    render(photos, QSize(1366, 768), "-1366x768", only=("2-grid", "6-running"))
+    render(photos, QSize(1366, 768), "-1366x768", only=("2-grid", "6-running", "8-places-no-place"))
     del app
 
 
