@@ -55,6 +55,10 @@ def font_dir() -> Path:
     return _VENDOR / "fonts"
 
 
+def ffmpeg_dir() -> Path:
+    return _VENDOR / "ffmpeg"
+
+
 def geo_dir() -> Path:
     return _VENDOR / "geo"
 

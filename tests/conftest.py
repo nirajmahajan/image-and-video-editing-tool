@@ -98,6 +98,14 @@ def fixtures_dir(raw: Callable[[str], Path], et: ExifTool) -> Path:
 
 
 @pytest.fixture(scope="session")
+def videos(et: ExifTool) -> Any:
+    """Generated test videos (tests/video_fixtures.py), built once per version of the generator."""
+    from tests.video_fixtures import make_videos
+
+    return make_videos(et)
+
+
+@pytest.fixture(scope="session")
 def manifest(fixtures_dir: Path) -> dict[str, dict[str, Any]]:
     return json.loads((fixtures_dir / "MANIFEST.json").read_text(encoding="utf-8"))
 
@@ -116,14 +124,15 @@ def qapp() -> Any:
     return app
 
 
-def wait_until(condition: Callable[[], object], timeout: float = 20.0) -> None:
-    """Runs the Qt event loop until `condition()` holds."""
+def wait_until(condition: Callable[[], object], timeout: float = 20.0,
+               describe: Callable[[], str] | None = None) -> None:
+    """Runs the Qt event loop until `condition()` holds; `describe` says what the window showed instead."""
     from PySide6.QtTest import QTest
 
     deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > deadline:
-            raise AssertionError("timed out waiting for the window")
+            raise AssertionError("timed out waiting for the window" + (f": {describe()}" if describe else ""))
         QTest.qWait(10)
 
 

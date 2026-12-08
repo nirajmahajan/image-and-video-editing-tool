@@ -44,6 +44,8 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync python native/build.py
       - run: uv run --no-sync python tools/fetch.py
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg
       - run: uv run --no-sync pytest -q -n 2 --junitxml=junit.xml
       - run: uv run --no-sync python tools/measure.py
 

@@ -1,4 +1,4 @@
-"""Downloads the pinned ExifTool, place database and fonts into app/_vendor/."""
+"""Downloads the pinned ExifTool, place database, fonts and (on Windows) ffmpeg into app/_vendor/."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ DOWNLOADS = ROOT / "build" / "downloads"
 
 NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts"
 OFL = "https://raw.githubusercontent.com/notofonts"
+# A month-end build: BtbN keeps those, and deletes the daily ones after about two weeks.
+FFMPEG = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"
 
 
 def unpack_exiftool_tar(archive: Path, dest: Path) -> None:
@@ -44,6 +46,20 @@ def unpack_geolocation(archive: Path, dest: Path) -> None:
     with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(archive) as z:
         z.extractall(tmp)
         shutil.copytree(Path(tmp) / "Geolocation500", dest, dirs_exist_ok=True)
+
+
+def unpack_ffmpeg_zip(archive: Path, dest: Path) -> None:
+    """ffmpeg.exe and ffprobe.exe with the libraries they share, and the licence they are distributed under."""
+    needed = {"bin/ffmpeg.exe", "bin/ffprobe.exe", "LICENSE.txt"}
+    with zipfile.ZipFile(archive) as z:
+        for member in z.infolist():
+            inner = member.filename.partition("/")[2]
+            if inner in needed or (inner.startswith("bin/") and inner.endswith(".dll")):
+                with z.open(member) as src, (dest / Path(inner).name).open("wb") as out:
+                    shutil.copyfileobj(src, out)
+                needed.discard(inner)
+    if needed:
+        sys.exit(f"{archive.name}: missing {', '.join(sorted(needed))}")
 
 
 def copy_as(name: str) -> Callable[[Path, Path], None]:
@@ -81,6 +97,8 @@ ASSETS = (
     Asset("fonts", f"{OFL}/devanagari/7810f785f3e530048852cd14c226e8b3d3b4654f/OFL.txt",
           "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331",
           copy_as("OFL-NotoSansDevanagari.txt")),
+    Asset("ffmpeg", f"{FFMPEG}/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1.zip",
+          "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4", unpack_ffmpeg_zip, "win32"),
 )
 
 
