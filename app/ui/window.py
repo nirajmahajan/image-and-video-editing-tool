@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QStackedWidget, QToo
 from app.ui.kit import boxed, button, column, combo, label, row
 from app.ui.sources import SourcesPanel, count_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
-from app.ui.views import PLACES, PhotosPanel
+from app.ui.views import PhotosPanel
 from app.ui.workers import Change, SessionWorker, ThumbLoader
 from app.workspace.groups import source_groups
 from app.workspace.prefs import PRESETS
@@ -108,7 +108,7 @@ class MainWindow(QWidget):
         self.no_date = button("", "calendar", "warnlink", WARN)
         self.no_place.setIconSize(QSize(16, 16))
         self.no_date.setIconSize(QSize(16, 16))
-        self.no_place.clicked.connect(lambda: self.photos.show_view(PLACES))
+        self.no_place.clicked.connect(self.photos.show_without_place)
         self.no_date.clicked.connect(self.photos.show_without_date)
         self.space = label("", "muted")
         self.scan_bar = QProgressBar()

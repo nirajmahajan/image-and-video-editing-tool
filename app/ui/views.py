@@ -17,10 +17,11 @@ from app.core.places import PlaceSource, StampField
 from app.ui.canvas import PhotoCanvas, Section
 from app.ui.dialogs import PlaceChoice, SetDateDialog, SetPlaceDialog, TextDialog
 from app.ui.kit import Segmented, boxed, button, column, label, link, row
+from app.ui.places import NO_PLACE, PlacesView
 from app.ui.sources import count_text
 from app.ui.theme import ACCENT, ACCENT_DARK, MUTED, WARN, icon
 from app.ui.workers import SessionWorker, ThumbLoader
-from app.workspace.groups import FolderRow, day_title, devices, places_label, places_used, time_span
+from app.workspace.groups import FolderRow, PlaceGroup, day_title, devices, places_label, places_used, time_span
 from app.workspace.session import PhotoInfo, Scope, Snapshot
 
 GRID, FOLDERS, TIMELINE, PLACES = range(4)
@@ -143,7 +144,8 @@ class PhotosPanel(QFrame):
         self.count_label = label("", "muted")
         self.grid, self.timeline = PhotoCanvas(), PhotoCanvas()
         self.tree = FolderTree()
-        for canvas in (self.grid, self.timeline):
+        self.places = PlacesView()
+        for canvas in (self.grid, self.timeline, self.places.canvas):
             canvas.thumbs_wanted.connect(thumbs.request)
             thumbs.ready.connect(canvas.set_thumbnail)
             canvas.selection_changed.connect(lambda _: self._show_selection())
@@ -153,18 +155,29 @@ class PhotosPanel(QFrame):
         folders.setLayout(column(self.tree, label("A place set on a folder goes on every photo inside it, unless a "
                                                   "folder deeper down or the photo itself has its own.", "small",
                                                   wrap=True), spacing=8))
-        self.places_page = QWidget()
         self.stack = QStackedWidget()
-        for page in (self.grid, folders, self.timeline, self.places_page):
+        for page in (self.grid, folders, self.timeline, self.places):
             self.stack.addWidget(page)
         self.selbar = self._selection_bar()
-        lay = column(row(self.views, 12, self.device, None, self.count_label, spacing=8), self.selbar, self.stack,
-                     spacing=12, margins=(18, 14, 18, 14))
+        lay = column(row(self.views, 12, self.device, None, self.count_label, spacing=8), self.selbar,
+                     self.stack, spacing=12, margins=(18, 14, 18, 14))
         lay.setStretch(2, 1)
         self.setLayout(lay)
         self.views.changed.connect(self.show_view)
         self.device.currentTextChanged.connect(lambda _: self._refresh())
+        self._connect_places()
         self.show_view(GRID)
+
+    def _connect_places(self) -> None:
+        pv = self.places
+        pv.list.dropped.connect(lambda photos, text: self.worker.submit(
+            lambda s: s.set_value("place", "photos", text, photos=photos)))
+        pv.list.add_requested.connect(self.ask_new_place)
+        pv.rename_requested.connect(self.ask_rename)
+        pv.remove_requested.connect(lambda text: self.worker.submit(lambda s: s.remove_place(text)))
+        pv.forget_requested.connect(lambda text: self.worker.submit(lambda s: s.forget_saved_place(text)))
+        pv.accept_requested.connect(lambda photos: self.worker.submit(lambda s: s.accept_guesses(photos)))
+        pv.ask_place_requested.connect(self.ask_place)
 
     # ------------------------------------------------------------------ building
     def _selection_bar(self) -> QFrame:
@@ -207,6 +220,10 @@ class PhotosPanel(QFrame):
         self.stack.setCurrentIndex(index)
         self._refresh()
 
+    def show_without_place(self) -> None:
+        self.show_view(PLACES)
+        self.places.choose(NO_PLACE)
+
     def show_without_date(self) -> None:
         self.show_view(TIMELINE)
         if self.snap and self.snap.timeline and self.snap.timeline[-1].day is None:
@@ -230,10 +247,14 @@ class PhotosPanel(QFrame):
             self.timeline.set_sections(timeline_sections(snap) if snap else [])
             self.timeline.set_badges(badges(photos))
             self.count_label.setText(f"{count_text(len(photos))}, oldest first")
+        elif view == PLACES and snap is not None:
+            self.places.show_groups(snap.places, badges(photos))
+            named = {g.text for g in (*snap.places.found, *snap.places.yours) if g.photos}
+            self.count_label.setText(f"{count_text(len(photos))} in {count_text(len(named), 'place')}")
         self._show_selection()
 
     def canvas(self) -> PhotoCanvas | None:
-        return {GRID: self.grid, TIMELINE: self.timeline}.get(self.stack.currentIndex())
+        return {GRID: self.grid, TIMELINE: self.timeline, PLACES: self.places.canvas}.get(self.stack.currentIndex())
 
     def target(self) -> tuple[Scope, list[Path], Path | None]:
         """What the selection bar acts on: the selected photos, or the folder chosen in the tree."""
@@ -329,6 +350,26 @@ class PhotosPanel(QFrame):
 
     def text_answer(self, title: str, intro: str, current: str, ok_text: str, note: str = "") -> str | None:
         return TextDialog(self, title, intro, current, ok_text, note).choice()
+
+    def ask_new_place(self) -> None:
+        text = self.text_answer("Add a place", "Save a place to use later: drag photos onto it, or pick it in "
+                                "Set place.", "", "Add place")
+        if text:
+            self.worker.submit(lambda s: s.add_saved_place(text))
+            self.places.choose_later(("yours", text))
+
+    def ask_rename(self, group: PlaceGroup) -> None:
+        if group.kind == "found":
+            intro = (f"The new name goes on the stamp of its {count_text(len(group.photos))}, and the place moves "
+                     "to Added by you.")
+        elif group.photos:
+            intro = f"The new name goes on every photo and folder you gave “{group.text}”."
+        else:
+            intro = "The new name is saved for later."
+        text = self.text_answer(f"Rename “{group.text}”", intro, group.text, "Rename")
+        if text and text != group.text:
+            self.worker.submit(lambda s: s.rename_place(group, text))
+            self.places.choose_later(("yours", text))
 
     def clear_mine(self) -> None:
         scope, photos, folder = self.target()

@@ -8,6 +8,7 @@ from PySide6.QtTest import QTest
 from app.core.dates import CaptureDate
 from app.core.places import PlaceSource
 from app.ui.dialogs import SetDateDialog, SetPlaceDialog
+from app.ui.places import NO_PLACE
 from app.ui.views import ALL_DEVICES, FOLDERS, GRID, PLACES, TIMELINE
 from app.workspace.groups import PlaceGroup, PlaceGroups
 from tests.conftest import settled, wait_until
@@ -256,6 +257,7 @@ def test_bottom_links_open_views(loaded):
     panel = loaded.photos
     loaded.no_place.click()
     assert panel.stack.currentIndex() == PLACES and panel.views.index() == PLACES
+    assert panel.places.list.current_key() == NO_PLACE
     loaded.no_date.click()
     assert panel.stack.currentIndex() == TIMELINE
     panel.show_view(GRID)

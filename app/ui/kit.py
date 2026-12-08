@@ -89,6 +89,14 @@ def combo(*items: str) -> QComboBox:
     return c
 
 
+def restyle(w: QWidget, name: str) -> None:
+    """Gives the widget another style-sheet name and repaints it with that style."""
+    if w.objectName() != name:
+        w.setObjectName(name)
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
 def section(title: str) -> QLabel:
     return label(title.upper(), "section")
 

@@ -8,8 +8,8 @@ from typing import Literal
 from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QKeyEvent, QTextCharFormat
 from PySide6.QtWidgets import (
-    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
+    QCalendarWidget, QComboBox, QDateTimeEdit, QDialog, QFrame, QGraphicsDropShadowEffect, QLabel, QLineEdit,
+    QListWidget, QListWidgetItem, QPushButton, QSpinBox, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate

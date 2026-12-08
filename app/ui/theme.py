@@ -45,6 +45,8 @@ QSS = f"""
 #smallwarn {{ color: {WARN}; font-size: 12px; }}
 #placeitem {{ background: transparent; border-radius: 8px; }}
 #placeon {{ background: {ACCENT_SOFT}; border-radius: 8px; }}
+#placedrop {{ background: {ACCENT_SOFT}; border: 1px dashed {ACCENT}; border-radius: 8px; }}
+#h1warn {{ font-size: 17px; font-weight: 600; color: {WARN}; }}
 #warnbox {{ background: {WARN_SOFT}; border-radius: 10px; }}
 #divider {{ background: {BORDER}; }}
 *:disabled {{ color: {FAINT}; }}
@@ -73,6 +75,10 @@ QListWidget#choices {{ border: none; background: transparent; outline: none; }}
 QListWidget#choices::item {{ border-radius: 8px; }}
 QListWidget#choices::item:hover {{ background: #F4F6F8; }}
 QListWidget#choices::item:selected {{ background: {ACCENT_SOFT}; }}
+QListWidget#places {{ border: none; background: transparent; outline: none; }}
+QListWidget#places::item {{ border-radius: 8px; }}
+QListWidget#places::item:selected, QListWidget#places::item:hover {{ background: transparent; }}
+#placeitem:hover {{ background: #F4F6F8; }}
 QSpinBox, QDateTimeEdit {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; padding: 5px 8px;
     min-height: 22px; }}
 QDateTimeEdit::drop-down {{ border: none; width: 28px; }}
