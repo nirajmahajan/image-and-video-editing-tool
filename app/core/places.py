@@ -286,8 +286,8 @@ def resolve_places(
             if place and date:
                 from_gps.append((_naive(date), place))
         places[path] = place
-    for path, _digest, _p, date in items:
-        if places[path] is None and date and from_gps:
+    for path, _digest, p, date in items:
+        if places[path] is None and not p.gps and date and from_gps:
             when, near = min(from_gps, key=lambda g: abs(g[0] - _naive(date)))
             if abs(when - _naive(date)) <= BORROW_WINDOW:
                 places[path] = Place(near.text, PlaceSource.BORROWED, near.city, near.region, near.country,

@@ -323,23 +323,34 @@ tests/
 ### Task 13: Batch planning
 
 **Files:**
-- Create: `app/jobs/plan.py`
+- Create: `app/jobs/plan.py`, `app/core/files.py`
+- Modify: `app/core/decode.py` (`reader`), `app/core/dates.py` (`typed_date`), `app/core/places.py` (borrowing)
 - Test: `tests/test_plan.py`
 
 **Interfaces:**
-- Consumes: `probe_many`, `capture_date`, `resolve_places`, `origin`
-- Produces: `@dataclass(frozen=True) class PhotoJob` (`src`, `dst`, `probe`, `date`, `place`, `processed_twin`, `sidecar`, `stamp_lines`, `origin`); `@dataclass(frozen=True) class CopyJob` (`src`, `dst`, `reason`); `@dataclass(frozen=True) class Batch` (`photos`, `copies`, `skipped: list[tuple[Path, str]]`, `out_root`, `bytes_needed`); `plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et: ExifTool) -> Batch`.
+- Consumes: `probe_many`, `capture_date`, `resolve_places`, `origin`, `stamp_fields`, `render_lines`, `settings_hash`
+- Produces:
+  - `@dataclass(frozen=True) class PhotoJob`: `src` (the file whose pixels are used), `dst`, `probe` (src's own), `metadata_from: tuple[Path, ...]` (copied in order, later files winning: a shot's raw, then its processed file; `(src,)` for a single file), `sidecar: Path | None`, `date: CaptureDate | None`, `place: Place | None`, `stamp_lines: tuple[str, ...]`, `origin: Origin`.
+  - `@dataclass(frozen=True) class CopyJob` (`src`, `dst`, `reason`) with `copy()`: byte for byte through `dst.part`, keeping the source's created and modified times, never replacing a file.
+  - `@dataclass(frozen=True) class Batch`: `photos`, `copies`, `skipped: tuple[tuple[Path, str], ...]`, `out_root`, `bytes_needed`, `bytes_free`, property `short_of_space`.
+  - `plan_batch(inputs: list[Path], settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path, disk_free=...) -> Batch`; `PlanError` with a user-facing message.
+  - `pixel_steps(settings, origin, stamp_lines) -> tuple[str, ...]` (`"stamp"`, `"frame"`, `"resize"`; an already-stamped photo is not stamped or framed again) and `keeps_bytes(settings, origin, steps) -> bool`, shared with the pipeline.
+  - `app.core.files`: `part_path`, `publish(part, dst)`, `copy_file`, `file_times(path) -> (created_ns, modified_ns)`, `set_file_times(path, created_ns, modified_ns)`, `same_bytes`.
+  - `app.core.decode.reader(path) -> "libraw" | "pillow" | None` (from the header only); `app.core.dates.typed_date(text) -> CaptureDate`.
 
-- [ ] **Step 1:** Tests:
-  - `test_default_out_root` → `<input> (processed)` beside the input folder; the subfolder tree mirrored.
-  - `test_raw_processed_pair_one_output`: `IMG_1.NEF` + `IMG_1.JPG` + `IMG_1.MOV` give one photo job and one copy job; the `use raw` setting flips which file supplies the pixels.
-  - `test_animated_and_multipage`: an animated GIF/WebP becomes a copy job; a multi-page TIFF is a photo job using page 1.
-  - `test_copies_keep_file_times`.
-  - `test_unreadable_and_video_copied_with_reason`.
-  - `test_out_root_inside_input_ignored`.
-  - `test_collision_identical_skipped_else_numbered`: an identical existing file is skipped; a different one gives `name (2).jpg`.
-  - `test_disk_estimate_warns` when `bytes_needed` exceeds free space.
-- [ ] **Step 2–4:** Fail, implement, pass. Commit: "Added batch planning".
+- [x] **Step 1:** Tests: `test_default_out_root` (folder and single-file inputs); `test_raw_processed_pair_one_output` (`IMG_1.dng` + `IMG_1.jpg` + `IMG_1.MOV`: one photo job; the raw half and the MOV are copied; `use_raw` flips the pixel source and the JPEG is not copied); `test_pair_needs_same_capture_time`; `test_animated_and_multipage`; `test_copies_keep_file_times`; `test_unreadable_and_video_copied_with_reason` (a truncated JPEG is still planned: its header reads); `test_out_root_inside_input_ignored` (and an output folder that contains the input is refused); `test_collision_identical_skipped_else_numbered`; `test_finished_output_skipped_on_rerun`; `test_disk_estimate_warns`; `test_sidecar_merged_not_copied`; `test_overrides_reach_stamp`; `test_output_suffix_follows_mode`; `test_hidden_files_left_out`.
+- [x] **Step 2–4:** Fail, implement, pass. Commit: "Added batch planning".
+
+  Decisions:
+  - A file is a photo when LibRaw or Pillow opens its header; ExifTool's MIME type marks videos, the probe marks animation. Nothing else is decided by name except sidecars (`IMG_1.xmp` or `IMG_1.jpg.xmp`, identified as XMP by content) and raw + processed pairs (same folder, same base name, one LibRaw file and one Pillow file).
+  - The raw half of a pair is copied when the processed file supplies the pixels (spec §6.12), so the pair gives one photo job and one more copy than the plan first listed.
+  - Inputs are mirrored from their common folder; the default output root is `<that folder> (processed)` beside it. Inputs on different drives are mirrored under each input folder's name. An output folder equal to or above an input is refused; one inside an input is skipped while walking.
+  - Hidden files and folders (dot names, Windows hidden or system attribute) are left out entirely: they are operating-system litter, not photos.
+  - Output names: Unchanged mode with no pixel change and our own same-settings outputs keep the source's extension (the file itself is the output); otherwise `.jpg`, or `.png` in lossless mode. Names are claimed in source-path order, case-blind; an existing file at the name is skipped when it already holds the result (same bytes for copies and pass-throughs, our tag with the same settings hash for photos) and otherwise the next ` (n)` is tried. The settings hash is enough for resume; re-hashing every finished output's image data would re-read the whole folder.
+  - A shot's photo overrides are keyed by the content hash of its processed file, which stays the same whichever half supplies the pixels; content hashes are computed only when some photo override exists.
+  - Date, place and stamp lines come from the shot's merged tags (raw, then processed, then sidecar), the same order `write_metadata` uses.
+  - Free space is checked against a rough upper bound: 0.6 / 1.0 / 2.0 bytes per pixel for Auto / Manual / Unchanged JPEG, 3.0 for lossless PNG, the target size in Target mode, the source size when the bytes are kept, plus every copy.
+  - Fixed in passing: only photos without GPS borrow a nearby photo's place (spec §6.5); a photo whose GPS names no place (at sea) keeps none.
 
 ### Task 14: One photo end to end
 

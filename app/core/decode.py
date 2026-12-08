@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
 import numpy as np
 import pillow_heif
@@ -41,11 +43,27 @@ class DecodeError(Exception):
         self.reason = reason
 
 
-def decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded:
+def reader(path: Path) -> Literal["libraw", "pillow"] | None:
+    """The decoder `decode` will use, judged from the file's header; None when neither can open it."""
+    if _libraw_opens(path):
+        return "libraw"
     try:
-        with rawpy.imread(str(p.path)):  # reads only the header
-            pass
+        with Image.open(path):
+            return "pillow"
+    except OSError:
+        return None
+
+
+def _libraw_opens(path: Path) -> bool:
+    try:
+        with rawpy.imread(str(path)):  # reads only the header
+            return True
     except rawpy.LibRawError:
+        return False
+
+
+def decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded:
+    if not _libraw_opens(p.path):
         return _decode_with_pillow(p, flatten_on)
     try:
         data = p.path.read_bytes()

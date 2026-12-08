@@ -97,6 +97,14 @@ def capture_date(p: Probe) -> CaptureDate | None:
     return None
 
 
+def typed_date(text: str) -> CaptureDate:
+    """A date the user typed: `2024-08-08`, optionally with a time and an offset."""
+    found = _parse(text)
+    if not found:
+        raise ValueError(f"not a date: {text!r}")
+    return CaptureDate(value=found[0], subsec=found[1], source="typed")
+
+
 def shift(d: CaptureDate, delta: timedelta) -> CaptureDate:
     return dataclasses.replace(d, value=d.value + delta)
 

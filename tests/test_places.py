@@ -108,11 +108,13 @@ def test_home_country_defaults_to_majority(geo):
 
 def test_borrow_within_two_hours(geo):
     items = [photo("gps.jpg", gps=(18.5204, 73.8567), minutes=0), photo("near.jpg", minutes=90),
-             photo("far.jpg", minutes=180), photo("undated.jpg", minutes=None)]
+             photo("far.jpg", minutes=180), photo("undated.jpg", minutes=None),
+             photo("at_sea.jpg", gps=(15.0, 65.0), minutes=30)]
     found = resolve_places(items, empty_overrides(), geo, None, "IN")
     near = found[items[1][0]]
     assert (near.text, near.source) == ("Pune, Maharashtra", PlaceSource.BORROWED)
     assert found[items[2][0]] is None and found[items[3][0]] is None
+    assert found[items[4][0]] is None  # it has GPS of its own, just no named place there
 
 
 def test_online_used_first_and_rate_limited(geo, tmp_path):
