@@ -55,6 +55,8 @@ def test_presets_apply_and_detect_change():
     whatsapp = apply_preset(Settings(), "WhatsApp")
     assert whatsapp.resize == ("long", 2048) and whatsapp.mode is Mode.AUTO
     assert apply_preset(Settings(), "Archive").template == ()
+    compress = apply_preset(Settings(), "Just compress")
+    assert (compress.mode, compress.resize, compress.frame.kind, compress.template) == (Mode.AUTO, "none", "none", ())
     assert preset_changed(dataclasses.replace(whatsapp, frame=FrameStyle(kind="mat")), "WhatsApp")
     assert not preset_changed(dataclasses.replace(whatsapp, pass_mark=80.0), "WhatsApp")  # not a preset field
 

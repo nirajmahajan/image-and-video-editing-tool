@@ -1,5 +1,7 @@
 from app.core.settings import Settings
-from app.workspace.lines import SEPARATORS, Line, Part, parse_line, template_lines, template_of
+from app.workspace.lines import (
+    SEPARATORS, Line, Part, missing_default_lines, parse_line, template_lines, template_of, with_default_line,
+)
 
 
 def test_default_template_round_trips():
@@ -38,3 +40,13 @@ def test_hand_written_lines_keep_their_meaning():
 def test_empty_parts_and_lines_are_left_out():
     lines = [Line([Part("text", "  "), Part("field", "owner")]), Line()]
     assert template_of(lines) == ("{owner}",)
+
+
+def test_default_lines_put_back_in_their_order():
+    assert missing_default_lines(("{owner}", "{place} · {date}")) == []
+    assert missing_default_lines(("{date}", "Diwali")) == ["{owner}", "{place}"]
+    assert with_default_line(("{owner}", "{date}"), "{place}") == ("{owner}", "{place}", "{date}")
+    assert with_default_line(("{date}", "Diwali"), "{owner}") == ("{owner}", "{date}", "Diwali")
+    assert with_default_line(("Diwali",), "{date}") == ("Diwali", "{date}")
+    assert with_default_line((), "{place}") == ("{place}",)
+

@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Literal
 
+from app.core.settings import DEFAULT_TEMPLATE
+
 FIELD_NAMES = {"owner": "Owner", "place": "Place", "date": "Date", "caption": "Caption", "camera": "Camera",
                "lens": "Lens", "exposure": "Exposure"}
 SEPARATORS = ((" · ", "dot"), (", ", "comma"), (" | ", "bar"), (" – ", "dash"), ("   ", "space"))
@@ -79,3 +81,15 @@ def template_lines(template: tuple[str, ...]) -> list[Line]:
 
 def template_of(lines: list[Line]) -> tuple[str, ...]:
     return tuple(text for line in lines if (text := line.text()))
+
+
+def missing_default_lines(template: tuple[str, ...]) -> list[str]:
+    """The default lines (owner, place, date) whose field no line of the stamp holds."""
+    return [line for line in DEFAULT_TEMPLATE if not any(line in kept for kept in template)]
+
+
+def with_default_line(template: tuple[str, ...], line: str) -> tuple[str, ...]:
+    """The stamp with a default line put back before the first line the default order puts after it."""
+    later = DEFAULT_TEMPLATE[DEFAULT_TEMPLATE.index(line) + 1:]
+    at = next((i for i, kept in enumerate(template) if any(field in kept for field in later)), len(template))
+    return (*template[:at], line, *template[at:])

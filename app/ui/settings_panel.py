@@ -12,8 +12,8 @@ from PySide6.QtGui import (
     QColor, QFont, QIcon, QImage, QMouseEvent, QPainter, QPainterPath, QPaintEvent, QPen, QPixmap,
 )
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QFrame, QLabel, QLineEdit, QSizePolicy, QSlider, QSpinBox, QToolButton,
-    QWidget,
+    QCheckBox, QColorDialog, QComboBox, QFrame, QLabel, QLineEdit, QMenu, QSizePolicy, QSlider, QSpinBox,
+    QToolButton, QWidget,
 )
 
 from app.core.dates import MONTHS, CaptureDate
@@ -22,12 +22,14 @@ from app.core.places import PlaceSource
 from app.core.layout import DEFAULT_THICKNESS_PCT
 from app.core.settings import DATE_FORMATS, RGB, Corner, FrameStyle, Mode, Resize, Settings
 from app.ui.dialogs import EditLinesDialog, PlaceChoice, SetPlaceDialog
-from app.ui.kit import Segmented, clear, column, combo, icon_label, label, link, row, scroll, section
+from app.ui.kit import (
+    FlowLayout, Segmented, clear, column, combo, icon_label, label, link, removable_chip, row, scroll, section,
+)
 from app.ui.sources import count_text
 from app.ui.theme import ACCENT, ACCENT_SOFT, BORDER, LINE, MUTED, PANEL, TEXT, WARN, icon
 from app.ui.workers import PreviewWorker
 from app.workspace.groups import FOUND, places_used
-from app.workspace.lines import template_lines
+from app.workspace.lines import missing_default_lines, parse_line, with_default_line
 from app.workspace.session import PhotoInfo, Snapshot
 
 PANEL_WIDTH = 330
@@ -275,7 +277,9 @@ class SettingsPanel(QFrame):
         self.place.activated.connect(self._place_chosen)
         self.auto_note = label("", "small", wrap=True)
         self.auto_note.setTextFormat(Qt.TextFormat.RichText)
-        self.chips = row(spacing=6)
+        self.chips = FlowLayout(spacing=6)
+        chips = QWidget()
+        chips.setLayout(self.chips)
         self.edit_lines = link("Edit lines")
         self.edit_lines.clicked.connect(self._edit_lines)
         self.corner = CornerPicker()
@@ -318,7 +322,7 @@ class SettingsPanel(QFrame):
         lay = column(
             section("Stamp"), _field("Owner", self.owner),
             _field("Place for all photos", column(self.place, self.auto_note, spacing=6)),
-            _field("Lines", row(self.chips, None, self.edit_lines, spacing=6)),
+            column(row(label("Lines", "muted"), None, self.edit_lines), chips, spacing=5),
             row(_field("Corner", self.corner), 14, _field("Text colour", self.text_colour), spacing=0), 6,
             section("Frame"), row(*self.tiles.values(), spacing=4), 6,
             section("Size and quality"),
@@ -484,12 +488,30 @@ class SettingsPanel(QFrame):
         self.auto_note.setToolTip("\n".join(f"{text}: {count_text(n)}" for text, n in used))
 
     def _show_lines(self, template: tuple[str, ...]) -> None:
+        """A chip per line, each with a cross to leave it off; Add puts back owner, place or date."""
         clear(self.chips)
-        lines = [line for line in template_lines(template) if line.parts]
-        for line in lines:
-            self.chips.addWidget(label(line.label, "chip"))
-        if not lines:
+        shown = 0
+        for i, text in enumerate(template):
+            if (line := parse_line(text)).parts:
+                rest = (*template[:i], *template[i + 1:])
+                self.chips.addWidget(removable_chip(line.label, "Leave this off the stamp",
+                                                   lambda r=rest: self._change(template=r)))
+                shown += 1
+        if not shown:
             self.chips.addWidget(label("No stamp text", "chipmuted"))
+        if missing := missing_default_lines(template):
+            add = QToolButton()
+            add.setObjectName("addpart")
+            add.setText("Add")
+            add.setIcon(QIcon(icon("plus", ACCENT, 14)))
+            add.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+            menu = QMenu(add)
+            for line in missing:
+                menu.addAction(parse_line(line).label,
+                               lambda _checked=False, ln=line: self._change(template=with_default_line(template, ln)))
+            add.setMenu(menu)
+            self.chips.addWidget(add)
 
     def _show_colours(self, box: QComboBox, colour: str | RGB, auto: bool) -> None:
         box.clear()

@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
+from collections.abc import Callable
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QSizePolicy,
+    QButtonGroup, QComboBox, QFrame, QHBoxLayout, QLabel, QLayout, QLayoutItem, QPushButton, QScrollArea, QSizePolicy,
     QToolButton, QVBoxLayout, QWidget,
 )
 
-from app.ui.theme import MUTED, TEXT, icon
+from app.ui.theme import ACCENT, MUTED, TEXT, icon
 
 Item = QWidget | QLayout | int | None
 
@@ -84,11 +86,91 @@ def clear(lay: QLayout) -> None:
             w.deleteLater()
 
 
+class FlowLayout(QLayout):
+    """Lays its widgets left to right and starts a new row when the width runs out."""
+
+    def __init__(self, spacing: int = 6) -> None:
+        super().__init__()
+        self._items: list[QLayoutItem] = []
+        self._gap = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item: QLayoutItem) -> None:  # noqa: N802
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, i: int) -> QLayoutItem | None:  # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i: int) -> QLayoutItem | None:  # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802
+        return self._place(QRect(0, 0, width, 0), move=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802
+        super().setGeometry(rect)
+        self._place(rect, move=True)
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        return size
+
+    def _place(self, rect: QRect, move: bool) -> int:
+        """Puts the items in rows within `rect`, each centred in its row's height; the height they take."""
+        rows: list[list[tuple[QLayoutItem, QSize]]] = [[]]
+        x = rect.x()
+        for item in self._items:
+            hint = item.sizeHint()
+            if rows[-1] and x + hint.width() > rect.right() + 1:
+                rows.append([])
+                x = rect.x()
+            rows[-1].append((item, hint))
+            x += hint.width() + self._gap
+        y = rect.y()
+        for line in rows:
+            tallest = max((hint.height() for _, hint in line), default=0)
+            x = rect.x()
+            for item, hint in line:
+                if move:
+                    item.setGeometry(QRect(QPoint(x, y + (tallest - hint.height()) // 2), hint))
+                x += hint.width() + self._gap
+            y += tallest + self._gap
+        return max(0, y - self._gap - rect.y())
+
+
 def boxed(layout: QLayout, name: str = "panel") -> QFrame:
     f = QFrame()
     f.setObjectName(name)
     f.setLayout(layout)
     return f
+
+
+def remove_button(tip: str, on_remove: Callable[[], None]) -> QToolButton:
+    remove = QToolButton()
+    remove.setObjectName("icon")
+    remove.setIcon(QIcon(icon("x", ACCENT, 12)))
+    remove.setToolTip(tip)
+    remove.clicked.connect(lambda _checked=False: on_remove())
+    return remove
+
+
+def removable_chip(text: str, tip: str, on_remove: Callable[[], None]) -> QFrame:
+    return boxed(row(label(text, "chiptext"), remove_button(tip, on_remove), spacing=2, margins=(8, 1, 2, 1)),
+                 "chipbox")
 
 
 def combo(*items: str) -> QComboBox:

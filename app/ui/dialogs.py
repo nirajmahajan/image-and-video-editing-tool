@@ -14,7 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from app.core.dates import MONTHS, CaptureDate
-from app.ui.kit import Segmented, boxed, button, clear, column, icon_label, label, link, row, section
+from app.ui.kit import (
+    Segmented, boxed, button, clear, column, icon_label, label, link, remove_button, removable_chip, row, section,
+)
 from app.ui.sources import count_text, duration_text, size_text
 from app.ui.theme import ACCENT, MUTED, OK, OK_SOFT, TEXT, WARN, WARN_SOFT, icon
 from app.workspace.groups import PlaceGroup, PlaceGroups
@@ -395,13 +397,9 @@ class EditLinesDialog(Sheet):
         return boxed(row(*items, spacing=6, margins=(10, 8, 8, 8)), "lineitem")
 
     def _chip(self, i: int, j: int, part: Part, new_text: list[QLineEdit]) -> QWidget:
-        remove = QToolButton()
-        remove.setObjectName("icon")
-        remove.setIcon(QIcon(icon("x", ACCENT, 12)))
-        remove.setToolTip("Take this part out")
-        remove.clicked.connect(lambda: self.remove_part(i, j))
+        tip, remove = "Take this part out", lambda: self.remove_part(i, j)
         if part.kind == "field":
-            return boxed(row(label(part.label, "chiptext"), remove, spacing=2, margins=(8, 1, 2, 1)), "chipbox")
+            return removable_chip(part.label, tip, remove)
         edit = QLineEdit(part.value)
         edit.setObjectName("chipedit")
         edit.setPlaceholderText("Your text")
@@ -409,7 +407,7 @@ class EditLinesDialog(Sheet):
         edit.textEdited.connect(lambda text: self.set_text(i, j, text))
         if self._focus == (i, j):
             new_text.append(edit)
-        return boxed(row(edit, remove, spacing=2), "plain")
+        return boxed(row(edit, remove_button(tip, remove), spacing=2), "plain")
 
     def _add_menu(self, i: int, line: Line) -> QToolButton:
         add = QToolButton()

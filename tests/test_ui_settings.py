@@ -1,5 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QToolButton
 from PySide6.QtTest import QTest
 
 from app.core.places import PlaceSource
@@ -103,8 +104,40 @@ def test_edit_lines_builds_template(loaded):
     after(loaded, panel.edit_lines.click)
     assert asked == [(PRESETS["Google Photos"]["template"],)]
     assert loaded.snap.settings.template == template
-    chips = [panel.chips.itemAt(i).widget().text() for i in range(panel.chips.count())]
-    assert chips == ["Owner", "Place · Date", "Camera"]
+    assert chip_texts(panel) == ["Owner", "Place · Date", "Camera"]
+
+
+def chip_texts(panel) -> list[str]:
+    widgets = [panel.chips.itemAt(i).widget() for i in range(panel.chips.count())]
+    return [w.text() if isinstance(w, QToolButton | QLabel) else w.findChild(QLabel).text() for w in widgets]
+
+
+def test_stamp_lines_left_off_and_put_back(loaded):
+    panel = loaded.settings
+    assert chip_texts(panel) == ["Owner", "Place", "Date"]
+    place_text = info(loaded, "pune.jpg").place.text
+    assert place_text in info(loaded, "pune.jpg").stamp_lines
+    after(loaded, panel.chips.itemAt(1).widget().findChild(QToolButton).click)
+    assert loaded.snap.settings.template == ("{owner}", "{date}")
+    assert chip_texts(panel) == ["Owner", "Date", "Add"]
+    assert place_text not in info(loaded, "pune.jpg").stamp_lines
+    for _ in range(2):
+        after(loaded, panel.chips.itemAt(0).widget().findChild(QToolButton).click)
+    assert loaded.snap.settings.template == () and info(loaded, "pune.jpg").stamp_lines == ()
+    assert chip_texts(panel) == ["No stamp text", "Add"]
+    add = panel.chips.itemAt(1).widget()
+    assert [a.text() for a in add.menu().actions()] == ["Owner", "Place", "Date"]
+    after(loaded, add.menu().actions()[1].trigger)
+    assert loaded.snap.settings.template == ("{place}",)
+
+
+def test_just_compress_preset_leaves_photos_unmarked(loaded):
+    i = list(PRESETS).index("Just compress")
+    loaded.preset.setCurrentIndex(i)
+    after(loaded, lambda: loaded.preset.activated.emit(i))
+    s = loaded.snap.settings
+    assert (s.mode, s.frame.kind, s.template) == (Mode.AUTO, "none", ())
+    assert loaded.settings.tiles["none"].checked and chip_texts(loaded.settings) == ["No stamp text", "Add"]
 
 
 def test_more_settings_collapsed_by_default(loaded):

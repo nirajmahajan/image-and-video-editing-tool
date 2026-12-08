@@ -39,9 +39,12 @@ class FrameStyle:
     thickness_pct: float | None = None  # None: the kind's tuned default
 
 
+DEFAULT_TEMPLATE = ("{owner}", "{place}", "{date}")
+
+
 @dataclass(frozen=True)
 class Settings:
-    template: tuple[str, ...] = ("{owner}", "{place}", "{date}")
+    template: tuple[str, ...] = DEFAULT_TEMPLATE
     date_format: str = DATE_FORMATS[0]
     stamp: StampStyle = field(default_factory=StampStyle)
     frame: FrameStyle = field(default_factory=FrameStyle)

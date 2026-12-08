@@ -331,7 +331,7 @@ The user never picks a batch size or worker count.
 **Session default:** a single control at the top of the Stamp panel: Auto (from GPS) / custom text for all photos.
 
 - **Defaults:** large text and a simple default view; advanced settings collapsed.
-- **Settings and presets:** the last settings are remembered. Named presets: "Google Photos" (default), "WhatsApp", "Print", "Archive".
+- **Settings and presets:** the last settings are remembered. Named presets: "Google Photos" (default), "WhatsApp", "Just compress" (no stamp, no frame), "Print", "Archive". Every stamp line, the owner included, can be left off.
 - **Preview:** live preview of stamp and frame on the selected photo, updating within a second.
 - **Summary:** done / skipped / warnings, space saved, and buttons to open the output folder and the report.
 - **Updates:** a small banner says when a new version is ready; it is applied on the next start.

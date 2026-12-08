@@ -8,18 +8,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, FrameStyle, Mode, Settings, StampStyle
+from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, DEFAULT_TEMPLATE, FrameStyle, Mode, Settings, StampStyle
 
 PREFS_FILE = "prefs.json"
 SAVED_PLACES_MAX = 50
 DEFAULT_PRESET = "Google Photos"
-FULL_TEMPLATE = Settings().template
 
 # Each preset sets these fields; everything else stays as the user left it.
 PRESETS: dict[str, dict[str, Any]] = {
-    "Google Photos": {"mode": Mode.AUTO, "resize": "none", "frame.kind": "classic", "template": FULL_TEMPLATE},
-    "WhatsApp": {"mode": Mode.AUTO, "resize": ("long", 2048), "frame.kind": "classic", "template": FULL_TEMPLATE},
-    "Print": {"mode": Mode.UNCHANGED, "resize": "none", "frame.kind": "mat", "template": FULL_TEMPLATE},
+    "Google Photos": {"mode": Mode.AUTO, "resize": "none", "frame.kind": "classic", "template": DEFAULT_TEMPLATE},
+    "WhatsApp": {"mode": Mode.AUTO, "resize": ("long", 2048), "frame.kind": "classic", "template": DEFAULT_TEMPLATE},
+    "Just compress": {"mode": Mode.AUTO, "resize": "none", "frame.kind": "none", "template": ()},
+    "Print": {"mode": Mode.UNCHANGED, "resize": "none", "frame.kind": "mat", "template": DEFAULT_TEMPLATE},
     "Archive": {"mode": Mode.UNCHANGED, "resize": "none", "frame.kind": "none", "template": ()},
 }
 
