@@ -14,7 +14,7 @@ The app installs for this Windows user only, with no administrator password. It 
 
 **Updates** come by themselves: the app checks for a new version each time it opens and downloads it in the background. A blue line under the top bar says when it is ready, and the new version opens the next time you start the app.
 
-**Uninstall** from Settings › Apps › Installed apps › Image & Video Tool. The remembered places and settings stay in `%LOCALAPPDATA%\image-and-video-editing-tool` until you delete that folder.
+**Uninstall** from Settings › Apps › Installed apps › Image and Video Tool. The remembered places and settings stay in `%LOCALAPPDATA%\image-and-video-editing-tool` until you delete that folder.
 
 ## Install on a Mac (Apple silicon)
 

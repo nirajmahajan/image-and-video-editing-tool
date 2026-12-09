@@ -19,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "ImageVideoTool"  # Velopack installs into %LocalAppData%\ImageVideoTool, apart from the app's own data
 TITLE = "Image & Video Tool"
+PACK_TITLE = "Image and Video Tool"  # vpk puts the title into XML without escaping it, so it can't hold "&"
 BUNDLE_ID = "io.github.nirajmahajan.imagevideotool"
 ICONS = ROOT / "build" / "icons"
 DIST = ROOT / "dist"
@@ -69,7 +70,7 @@ def previous(releases: Path = RELEASES) -> None:
 
 def pack(version: str, releases: Path = RELEASES) -> None:
     """Installer and update packages for `version`; a full package of an earlier version in `releases` adds a delta."""
-    args = ["--packId", NAME, "--packVersion", version, "--packTitle", TITLE, "--packDir", str(built_app()),
+    args = ["--packId", NAME, "--packVersion", version, "--packTitle", PACK_TITLE, "--packDir", str(built_app()),
             "--outputDir", str(releases)]
     env = dict(os.environ)
     if MAC:

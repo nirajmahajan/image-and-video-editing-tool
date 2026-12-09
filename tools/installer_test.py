@@ -15,14 +15,14 @@ from pathlib import Path
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from tools.package import NAME, TITLE, pack  # noqa: E402
+from tools.package import NAME, PACK_TITLE, pack  # noqa: E402
 
 FIRST, SECOND = "0.0.1", "0.0.2"
 WORK = Path(__file__).resolve().parent.parent / "build" / "installer-test"
 INSTALL = Path(os.environ["LOCALAPPDATA"]) / NAME
 EXE = INSTALL / "current" / f"{NAME}.exe"
-SHORTCUTS = (Path(os.environ["USERPROFILE"]) / "Desktop" / f"{TITLE}.lnk",
-             Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{TITLE}.lnk")
+SHORTCUTS = (Path(os.environ["USERPROFILE"]) / "Desktop" / f"{PACK_TITLE}.lnk",
+             Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / f"{PACK_TITLE}.lnk")
 
 
 def step(text: str) -> None:
