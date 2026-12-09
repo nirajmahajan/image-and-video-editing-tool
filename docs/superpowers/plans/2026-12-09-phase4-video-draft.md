@@ -247,6 +247,6 @@ def output_size(items: Sequence[Item], settings: VideoSettings) -> tuple[int, in
 
 **Open for discussion:**
 
-- **Sound while previewing:** needs Qt Multimedia (PySide6-Addons, about 60 MB). The draft plays silently.
+- **Sound while previewing:** decided: playback has sound. ffmpeg decodes it and PortAudio (`sounddevice`, about 1.3 MB with its dependencies) plays it; the picture follows the sound's clock.
 - **Auto's time on an old PC:** the search encodes about 12 s of samples 5–6 times before the save. On Dad's PC that is likely several minutes for one video.
 - **"Same size" off:** each clip keeps its pixels inside one frame as large as the largest width and height. A file can't change size midway in players Dad uses.

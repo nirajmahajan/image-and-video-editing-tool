@@ -510,7 +510,7 @@ class VideosWorkspace(QWidget):
         self.play = QToolButton()
         self.play.setObjectName("icon")
         self.play.setIconSize(QSize(22, 22))
-        self.play.setToolTip("Play without sound")
+        self.play.setToolTip("Play")
         self.play.clicked.connect(self.toggle_play)
         self.time = label("0:00.0", "muted")
         self.time.setMinimumWidth(64)
@@ -812,13 +812,13 @@ class VideosWorkspace(QWidget):
             return
         clip, info = got
         end = info.duration if clip.end is None else clip.end
-        self.playback.play(clip.src, seconds, end, (info.width, info.height), float(info.fps))
+        self.playback.play(info, seconds, end)
         self._show_play_state()
 
     def _show_play_state(self) -> None:
         playing = self.playback.playing
         self.play.setIcon(QIcon(icon("stop" if playing else "play", TEXT, 22)))
-        self.play.setToolTip("Pause" if playing else "Play without sound")
+        self.play.setToolTip("Pause" if playing else "Play")
 
     def _show_grabbed(self, path: Path, seconds: float, image: QImage) -> None:
         got = self._clip()
@@ -1032,7 +1032,7 @@ class VideosWorkspace(QWidget):
         return f"{len(clips)} videos, one per clip." if len(clips) > 1 else "One video."
 
     def shutdown(self) -> None:
-        self.playback.stop()
+        self.playback.close()
         self.grabber.stop()
         self.thumbs.stop()
 

@@ -4,11 +4,13 @@ import hashlib
 import json
 import os
 import shutil
+import threading
 import time
 import tracemalloc
 import urllib.request
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -103,6 +105,55 @@ def videos(et: ExifTool) -> Any:
     from tests.video_fixtures import make_videos
 
     return make_videos(et)
+
+
+class VirtualSpeakers:
+    """A sound card that plays nothing: it asks for samples at the pace speakers would, and keeps them."""
+
+    _BLOCK = 480  # frames, 10 ms
+
+    def __init__(self, samplerate: float, channels: int, dtype: str, latency: float,
+                 callback: Callable[..., None]) -> None:
+        assert dtype == "int16"
+        self.samplerate, self.channels, self.latency, self.played = samplerate, channels, latency, bytearray()
+        self._callback, self._stop = callback, threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def abort(self) -> None:
+        self._stop.set()
+        if self._thread.is_alive():
+            self._thread.join(5)
+
+    close = abort
+
+    def _run(self) -> None:
+        began, n = time.monotonic(), 0
+        while not self._stop.is_set():
+            now, out = time.monotonic(), bytearray(self._BLOCK * self.channels * 2)
+            self._callback(out, self._BLOCK, SimpleNamespace(outputBufferDacTime=now + self.latency, currentTime=now),
+                           SimpleNamespace(output_underflow=False))
+            self.played += out
+            n += 1
+            self._stop.wait(max(0.0, began + n * self._BLOCK / self.samplerate - time.monotonic()))
+
+
+@pytest.fixture(autouse=True)
+def speakers(monkeypatch: pytest.MonkeyPatch) -> list[VirtualSpeakers]:
+    """Every sound a test plays goes to virtual speakers, never the computer's; the list holds each one opened."""
+    opened: list[VirtualSpeakers] = []
+
+    def open_stream(**kwargs: Any) -> VirtualSpeakers:
+        opened.append(VirtualSpeakers(**kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr("sounddevice.query_devices",
+                        lambda **_: {"default_samplerate": 48000.0, "max_output_channels": 2,
+                                     "default_high_output_latency": 0.02})
+    monkeypatch.setattr("sounddevice.RawOutputStream", open_stream)
+    return opened
 
 
 @pytest.fixture(scope="session")

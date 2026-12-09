@@ -1,16 +1,19 @@
 import threading
+import time
 from fractions import Fraction
 from pathlib import Path
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
-from app.ui.player import FrameGrabber
+from app.ui import player
+from app.ui.player import FrameGrabber, Playback
 from app.ui.videos import VideosWorkspace, clock
 from app.ui.workers import VideoWorker
 from app.video.model import Clip, Crop, RenderResult, TitleCard, VideoError, VideoSettings
-from app.video.probe import VideoInfo
+from app.video.probe import VideoInfo, probe
 from tests.conftest import wait_until
 
 SIZES = {"beach.mp4": (1280, 720), "phone.mov": (720, 1280), "broken.mp4": None}
@@ -222,18 +225,128 @@ def test_frame_grabber_keeps_every_thumbnail_but_scrubbing_only_the_newest(qapp)
 
 
 def test_playback_plays_a_rotated_clip_upright_from_a_time_to_the_trim_end(qapp, videos):
-    from app.ui.player import Playback
-
     frames: list[tuple[int, int, float]] = []
     ended: list[bool] = []
     playback = Playback(max_side=320)
     playback.frame.connect(lambda image, at: frames.append((image.width(), image.height(), at)))
     playback.ended.connect(lambda: ended.append(True))
-    playback.play(videos.portrait, 1.0, 1.5, (720, 1280), 30.0)
+    playback.play(probe(videos.portrait), 1.0, 1.5)
     wait_until(lambda: ended)
     assert frames and {(w, h) for w, h, _ in frames} == {(180, 320)}
     assert frames[0][2] == 1.0 and 1.4 <= frames[-1][2] < 1.5
     wait_until(lambda: not playback.playing)  # the thread ends once the last frame is sent
+
+
+class HandClock:
+    """A sound clock the test moves itself."""
+
+    def __init__(self) -> None:
+        self.at: float | None = None
+        self.closed = False
+
+    def position(self) -> float | None:
+        return self.at
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_the_picture_follows_the_sound_and_skips_frames_it_is_late_for(qapp, videos):
+    clock = HandClock()
+    frames: list[float] = []
+    ended: list[bool] = []
+    playback = Playback(max_side=160, sound=lambda *_: clock)
+    playback.frame.connect(lambda _image, at: frames.append(at))
+    playback.ended.connect(lambda: ended.append(True))
+    playback.play(probe(videos.main), 1.0, 2.0)
+    wait_until(lambda: frames)
+    QTest.qWait(300)
+    assert frames == [1.0]  # the first frame shows at once; the next waits for the sound
+    clock.at = 1.5
+    wait_until(lambda: frames[-1] == 1.5)
+    assert max(frames) == 1.5 and len(frames) < 6  # most frames already past were skipped
+    clock.at = 1.95
+    wait_until(lambda: frames[-1] > 1.9)
+    QTest.qWait(100)
+    assert not ended and max(frames) <= 1.95  # the last frame lasts until the sound reaches the end
+    clock.at = 2.0
+    wait_until(lambda: ended)
+    assert frames[-1] > 1.95  # the picture ends on the last frame, even one skipped
+    wait_until(lambda: clock.closed)
+
+
+def test_pausing_does_not_wait_for_a_slow_sound_card_but_quitting_does(qapp, videos):
+    released = threading.Event()
+
+    class SlowToStop(HandClock):
+        def close(self) -> None:
+            released.wait(5)
+            super().close()
+
+    clock = SlowToStop()
+    frames: list[float] = []
+    playback = Playback(max_side=160, sound=lambda *_: clock)
+    playback.frame.connect(lambda _image, at: frames.append(at))
+    playback.play(probe(videos.main), 0.0, 6.0)
+    wait_until(lambda: frames)
+    began = time.monotonic()
+    playback.stop()
+    assert time.monotonic() - began < 0.5 and not playback.playing and not clock.closed
+    released.set()
+    playback.close()
+    assert clock.closed
+
+
+def sleep_until(condition) -> None:
+    """Waits without Qt, whose wait keeps Python's lock from the sound's threads."""
+    deadline = time.monotonic() + 20
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.01)
+
+
+def test_sound_plays_the_kept_part_and_keeps_time_with_the_speakers(videos, speakers):
+    sound = player.play_sound(videos.main, 1.0, 2.0)
+    assert sound is not None and speakers[0].latency == 0.1  # at least 0.1 s queued, however little the card asks
+    try:
+        assert sound.position() is None  # the speakers have not started yet
+        sleep_until(lambda: (sound.position() or 0) > 1.0)  # it holds at the start until the first sound comes
+        before = time.monotonic(), sound.position()
+        time.sleep(0.3)
+        after = time.monotonic(), sound.position()
+        assert abs((after[1] - before[1]) - (after[0] - before[0])) < 0.03
+        sleep_until(lambda: sound.position() > 2.2)  # after the sound runs out, its clock goes on for the picture
+    finally:
+        sound.close()
+    left = np.frombuffer(bytes(speakers[0].played), np.int16).reshape(-1, 2)[:, 0]
+    loud = np.flatnonzero(np.abs(left) > 1000)
+    assert abs((loud[-1] - loud[0]) / 48000 - 1.0) < 0.01  # the 440 Hz tone from 1.0 to 2.0 s, and nothing more
+
+
+def test_without_speakers_the_picture_plays_alone(qapp, videos, monkeypatch, caplog):
+    import sounddevice
+
+    def no_device(**_):
+        raise sounddevice.PortAudioError("Error querying device -1")
+
+    monkeypatch.setattr("sounddevice.query_devices", no_device)
+    assert player.play_sound(videos.main, 0.0, 1.0) is None
+    assert "without sound" in caplog.text
+    frames: list[float] = []
+    ended: list[bool] = []
+    playback = Playback(max_side=160)
+    playback.frame.connect(lambda _image, at: frames.append(at))
+    playback.ended.connect(lambda: ended.append(True))
+    started = time.monotonic()
+    playback.play(probe(videos.main), 0.0, 0.5)
+    wait_until(lambda: ended)
+    assert frames[0] == 0.0 and frames[-1] > 0.45 and time.monotonic() - started >= 0.5
+
+
+def test_the_sound_library_loads():
+    import sounddevice
+
+    assert "PortAudio" in sounddevice.get_portaudio_version()[1]
 
 
 def test_start_makes_the_joined_video_with_the_real_engine(qapp, videos, tmp_path):
