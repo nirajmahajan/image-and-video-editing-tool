@@ -23,6 +23,10 @@ a = Analysis(
     ],
     excludes=["tkinter"],
 )
+# Each vendored tool runs from its own folder and loads its libraries there. PyInstaller would also copy the libraries
+# its programs link to into the app's top folder: on Windows a second, unused 80 MB of ffmpeg and Perl.
+vendor = (ROOT / "app" / "_vendor").resolve()
+a.binaries = [b for b in a.binaries if len(Path(b[0]).parts) > 1 or not Path(b[1]).resolve().is_relative_to(vendor)]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
