@@ -101,6 +101,25 @@ def test_overrides_beat_file_and_gps(geo):
     assert {p.text for p in resolve_places(items, o, geo, None, "IN").values()} == {"Grandma's house", "Somewhere"}
 
 
+def test_a_town_a_file_names_without_its_state_takes_it_from_the_other_photos(geo):
+    items = [photo("gps.jpg", gps=(18.5204, 73.8567)),
+             photo("named.jpg", minutes=None, **{"XMP-photoshop__City": "Pune"}),
+             photo("lonavala.jpg", minutes=None, IPTC__City="Lonavala")]
+    found = resolve_places(items, empty_overrides(), geo, None, "IN")
+    assert [(found[i[0]].text, found[i[0]].source) for i in items] == [
+        ("Pune, Maharashtra", PlaceSource.AUTO), ("Pune, Maharashtra", PlaceSource.FILE),
+        ("Lonavala", PlaceSource.FILE)]  # no other photo says where Lonavala is
+
+
+def test_a_town_the_batch_finds_in_two_states_keeps_the_files_name(geo):
+    aurangabad = {"IPTC__City": "Aurangabad"}
+    items = [photo("bihar.jpg", **aurangabad, **{"IPTC__Province-State": "Bihar"}),
+             photo("maharashtra.jpg", **aurangabad, **{"IPTC__Province-State": "Maharashtra"}),
+             photo("named.jpg", minutes=None, **aurangabad)]
+    found = resolve_places(items, empty_overrides(), geo, None, "IN")
+    assert [found[i[0]].text for i in items] == ["Aurangabad, Bihar", "Aurangabad, Maharashtra", "Aurangabad"]
+
+
 def test_home_country_defaults_to_majority(geo):
     items = [photo("a.jpg", gps=(48.8566, 2.3522)), photo("b.jpg", gps=(48.8566, 2.3522)),
              photo("c.jpg", gps=(18.5204, 73.8567))]

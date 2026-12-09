@@ -8,9 +8,9 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
@@ -285,6 +285,28 @@ def format_place(p: Place, home_country: str | None) -> str:
     return ", ".join(str(x) for x in unique) or p.text
 
 
+def _complete_from_batch(places: dict[Path, Place | None]) -> None:
+    """A town a file names without its region takes the region and country the batch's other photos give that town,
+    so one town has one name; a name the batch finds in two regions is left as the file has it."""
+    levels: dict[str, set[tuple[str, str | None, str | None]]] = defaultdict(set)
+    for p in places.values():
+        if p and p.source in (PlaceSource.FILE, PlaceSource.AUTO, PlaceSource.ONLINE) and p.city and p.region:
+            levels[_folded(p.city)].add((p.region, p.country, p.country_code))
+    for path, p in places.items():
+        if p is None or p.source is not PlaceSource.FILE or p.region or not p.city:
+            continue
+        found = levels.get(_folded(p.city), set())
+        if len(found) != 1:
+            continue
+        region, country, code = next(iter(found))
+        if p.country_code is None or code is None or p.country_code == code:
+            places[path] = replace(p, region=region, country=p.country or country, country_code=p.country_code or code)
+
+
+def _folded(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
 def _naive(d: CaptureDate) -> datetime:
     return d.value.replace(tzinfo=None)
 
@@ -318,6 +340,7 @@ def resolve_places(
             if abs(when - _naive(date)) <= BORROW_WINDOW:
                 places[path] = Place(near.text, PlaceSource.BORROWED, near.city, near.region, near.country,
                                      near.country_code)
+    _complete_from_batch(places)
     codes = [p.country_code for p in places.values() if p and p.country_code]
     home = home_country or (Counter(codes).most_common(1)[0][0] if codes else None)
     return {
