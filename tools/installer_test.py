@@ -15,6 +15,7 @@ from pathlib import Path
 import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app.tools import app_data_dir  # noqa: E402
 from tools.package import NAME, PACK_TITLE, pack  # noqa: E402
 
 FIRST, SECOND = "0.0.1", "0.0.2"
@@ -56,6 +57,10 @@ def selftest(name: str, **env: str) -> dict:
 def main() -> None:
     WORK.mkdir(parents=True, exist_ok=True)
     releases = WORK / "releases"
+    # Places set by hand and preferences live in the app's data folder, which an update or uninstall must leave alone.
+    kept = app_data_dir() / "installer-test-marker"
+    kept.parent.mkdir(parents=True, exist_ok=True)
+    kept.write_text("kept", encoding="utf-8")
 
     step(f"pack {FIRST} and install it silently")
     pack(FIRST, releases)
@@ -83,6 +88,9 @@ def main() -> None:
     left = [str(s) for s in SHORTCUTS if s.exists()]
     if left:
         sys.exit(f"Shortcuts left after uninstall: {left}")
+    if not kept.exists():
+        sys.exit(f"The update or uninstall removed the app's data folder {kept.parent}")
+    kept.unlink()
     step("installed, updated and uninstalled")
 
 
