@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -150,15 +153,31 @@ def write_tag_rules(exiftool_dir: Path) -> None:
     (exiftool_dir / "tag_rules.json").write_text(json.dumps(rules, separators=(",", ":")), encoding="utf-8")
 
 
+def read_url(url: str, tries: int = 4, wait_s: float = 15) -> bytes:
+    """The body at `url`. A tag's build can't reuse the branch's downloads, so a host that times out is tried again."""
+    request = urllib.request.Request(url, headers={"User-Agent": "ivet-fetch"})
+    for attempt in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return response.read()
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == tries:
+                raise
+        except (OSError, http.client.HTTPException):
+            if attempt == tries:
+                raise
+        print(f"retrying {url} ({attempt} of {tries - 1})", flush=True)
+        time.sleep(wait_s * attempt)
+    raise AssertionError("unreachable")
+
+
 def download(asset: Asset) -> Path:
     cached = DOWNLOADS / asset.sha256
     if cached.exists() and hashlib.sha256(cached.read_bytes()).hexdigest() == asset.sha256:
         return cached
     DOWNLOADS.mkdir(parents=True, exist_ok=True)
     print(f"downloading {asset.url}", flush=True)
-    request = urllib.request.Request(asset.url, headers={"User-Agent": "ivet-fetch"})
-    with urllib.request.urlopen(request, timeout=120) as response:
-        data = response.read()
+    data = read_url(asset.url)
     digest = hashlib.sha256(data).hexdigest()
     if digest != asset.sha256:
         sys.exit(f"{asset.url}: SHA-256 {digest}, expected {asset.sha256}")
