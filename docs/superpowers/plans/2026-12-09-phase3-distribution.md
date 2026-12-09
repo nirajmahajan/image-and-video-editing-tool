@@ -33,6 +33,11 @@
 | Checking the frozen app | `--selftest OUT.json` on the app's own exe | The windowed exe has no console. CI runs it on the raw build, the installed app and the updated app. |
 | Banner | One line under the top bar: "Version X is ready. It opens the next time you start the app." with a close button | Spec §7 Updates. |
 | App icon | One SVG in `app/ui/assets`, rendered to `.ico` and `.icns` at build time | The window and the installer show the same icon; no binary icons in git. |
+| Where Velopack starts | `packaging/start.py`, after `freeze_support()` and before the window's imports | A silent install runs the app once with `--veloapp-install` and allows it 30 seconds. |
+| Mac signature | `vpk pack` with `VPK_SIGN_APP_IDENTITY=-` and `packaging/app.entitlements` | vpk adds its updater to the `.app`, which breaks PyInstaller's ad-hoc signature; with no identity vpk signs nothing. |
+| Mac ffmpeg | Martin Riedl's static 9.1 build, SHA-256 pinned, checked with `otool -L` | Homebrew's is not static, and a Mac app opened from Finder has no Homebrew on its PATH. |
+| Windows packages | `--runtime win-x64`, no portable zip | Without the runtime vpk ships the x86 updater; Dad installs with Setup.exe only. |
+| Publishing | One job uploads Windows as a draft, then the Mac packages with `--merge --publish` | Two jobs creating the same release at once is not safe. |
 
 ## Review Focus
 

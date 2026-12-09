@@ -74,7 +74,7 @@ def pack(version: str, releases: Path = RELEASES) -> None:
     env = dict(os.environ)
     if MAC:
         # vpk adds its updater to the bundle, which breaks PyInstaller's signature; "-" signs it again, ad hoc.
-        args += ["--mainExe", NAME, "--signEntitlements", str(ROOT / "packaging" / "entitlements.plist")]
+        args += ["--mainExe", NAME, "--signEntitlements", str(ROOT / "packaging" / "app.entitlements")]
         env["VPK_SIGN_APP_IDENTITY"] = "-"
     else:
         args += ["--mainExe", f"{NAME}.exe", "--runtime", "win-x64", "--icon", str(ICONS / "app.ico"),
