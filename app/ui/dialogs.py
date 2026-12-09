@@ -116,7 +116,9 @@ class Sheet(QDialog):
 
 
 class SetPlaceDialog(Sheet):
-    """Type a new place or pick one: the user's own places, the ones found in the photos, then towns named so."""
+    """Type a new place or pick one: the user's own places, the ones found in the photos, then towns named so.
+
+    A picked place goes into the box, to be set as it is or edited first."""
 
     def __init__(self, parent: QWidget | None, title: str, intro: str, groups: PlaceGroups, can_clear: bool,
                  suggest: Suggest | None = None) -> None:
@@ -145,10 +147,13 @@ class SetPlaceDialog(Sheet):
         self.ok = self.add_buttons("Set place")
         self.layout().setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # follows the list; the top stays put
         self._cleared = False
-        self.entry.textChanged.connect(self._filter)
-        self.choices.currentItemChanged.connect(lambda *_: self._update())
+        self._typed = ""
+        self.entry.textEdited.connect(self._filter)
+        self.entry.textChanged.connect(lambda _text: self._update())
+        self.choices.itemClicked.connect(self._pick)
         self.choices.itemDoubleClicked.connect(lambda _item: self.accept())
         self._filter("")
+        self._update()
 
     def _head(self, title: str) -> QListWidgetItem:
         head = QListWidgetItem()
@@ -188,6 +193,7 @@ class SetPlaceDialog(Sheet):
             if self._towns else []
 
     def _filter(self, text: str) -> None:
+        self._typed = text
         needle = " ".join(text.split()).casefold()
         heights = []
         for head, items in self._sections:
@@ -203,13 +209,16 @@ class SetPlaceDialog(Sheet):
         self.choices.setCurrentRow(-1)
         self.choices.setVisible(bool(heights))
         self.choices.setFixedHeight(sum(heights[:10]) + 4)
-        self._update()
 
     def _visible_places(self) -> list[QListWidgetItem]:
         return [item for _, items in self._sections for item in items if not item.isHidden()] + self._towns
 
+    def _pick(self, item: QListWidgetItem) -> None:
+        self.entry.setText(item.data(Qt.ItemDataRole.UserRole))  # not an edit, so the list stays as it is
+        self.entry.setFocus()
+
     def eventFilter(self, obj: QObject, e: QEvent) -> bool:  # noqa: N802
-        """Up and Down in the box move the highlight through the list."""
+        """Up and Down in the box move the highlight through the list, showing the place it is on in the box."""
         if obj is self.entry and isinstance(e, QKeyEvent) and e.type() == QEvent.Type.KeyPress:
             key = e.key()
             if key in (Qt.Key.Key_Down, Qt.Key.Key_Up):
@@ -220,11 +229,12 @@ class SetPlaceDialog(Sheet):
                     self.choices.setCurrentItem(shown[at] if at >= 0 else None)
                     if at < 0:
                         self.choices.setCurrentRow(-1)
+                    self.entry.setText(shown[at].data(Qt.ItemDataRole.UserRole) if at >= 0 else self._typed)
                 return True
         return super().eventFilter(obj, e)
 
     def _update(self) -> None:
-        self.ok.setEnabled(self.choices.currentItem() is not None or bool(self.entry.text().strip()))
+        self.ok.setEnabled(bool(self.entry.text().strip()))
 
     def _clear(self) -> None:
         self._cleared = True
@@ -233,8 +243,7 @@ class SetPlaceDialog(Sheet):
     def value(self) -> PlaceChoice | None:
         if self._cleared:
             return "clear", ""
-        item = self.choices.currentItem()
-        text = item.data(Qt.ItemDataRole.UserRole) if item is not None else " ".join(self.entry.text().split())
+        text = " ".join(self.entry.text().split())
         return ("set", text) if text else None
 
     def choice(self) -> PlaceChoice | None:

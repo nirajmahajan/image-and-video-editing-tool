@@ -114,6 +114,12 @@ def test_a_long_folder_name_is_shortened_to_fit_the_bar(window, tmp_path, fixtur
     assert panel.sel_label.text() == f"Folder “{root.name}” selected" and panel.sel_label.toolTip() == ""
 
 
+def type_in(box, text: str) -> None:
+    """Replaces the box's text by typing, as the user does."""
+    box.selectAll()
+    QTest.keyClicks(box, text) if text else QTest.keyClick(box, Qt.Key.Key_Delete)
+
+
 def test_set_place_dialog_lists_yours_apart_from_found(qapp, tmp_path):
     a, b = tmp_path / "a.jpg", tmp_path / "b.jpg"
     groups = PlaceGroups(
@@ -124,17 +130,32 @@ def test_set_place_dialog_lists_yours_apart_from_found(qapp, tmp_path):
     rows = [d.choices.item(i).data(ROLE) for i in range(d.choices.count())]
     assert rows == [None, "Grandma's house", None, "Pune, Maharashtra", "Panaji, Goa"]
     assert d.clear_link.isHidden() and not d.ok.isEnabled()
-    d.entry.setText("PAN")
+    type_in(d.entry, "PAN")
     assert [i.data(ROLE) for i in d._visible_places()] == ["Panaji, Goa"]
     assert d.choices.item(0).isHidden() and not d.choices.item(2).isHidden()
     QTest.keyClick(d.entry, Qt.Key.Key_Down)
-    assert d.value() == ("set", "Panaji, Goa") and d.ok.isEnabled()
+    assert d.entry.text() == "Panaji, Goa" and d.value() == ("set", "Panaji, Goa") and d.ok.isEnabled()
     QTest.keyClick(d.entry, Qt.Key.Key_Up)
-    assert d.choices.currentItem() is None and d.value() == ("set", "PAN")
-    d.entry.setText("nowhere")
+    assert d.choices.currentItem() is None and d.entry.text() == "PAN" and d.value() == ("set", "PAN")
+    type_in(d.entry, "nowhere")
     assert d.choices.isHidden() and d.value() == ("set", "nowhere")
-    d.entry.setText("   ")
+    type_in(d.entry, "   ")
     assert d.value() is None and not d.ok.isEnabled()
+    d.reject()
+
+
+def test_a_place_picked_from_the_list_goes_into_the_box_to_edit(qapp, tmp_path):
+    groups = PlaceGroups(found=(PlaceGroup("Pune, Maharashtra", "found", (tmp_path / "a.jpg",), (), ""),
+                                PlaceGroup("Panaji, Goa", "found", (tmp_path / "b.jpg",), (), "")), yours=(), none=())
+    d = SetPlaceDialog(None, "Set place", "intro", groups, False)
+    d.show()
+    pune = d._visible_places()[0]
+    QTest.mouseClick(d.choices.viewport(), Qt.MouseButton.LeftButton, pos=d.choices.visualItemRect(pune).center())
+    assert d.entry.text() == "Pune, Maharashtra" and d.focusWidget() is d.entry and d.ok.isEnabled()
+    assert len(d._visible_places()) == 2  # the list stays whole until the text is edited
+    QTest.keyClick(d.entry, Qt.Key.Key_End)
+    QTest.keyClicks(d.entry, " (Aaji's house)")
+    assert d.value() == ("set", "Pune, Maharashtra (Aaji's house)") and d.choices.isHidden()
     d.reject()
 
 
@@ -145,13 +166,13 @@ def test_set_place_dialog_suggests_towns_it_does_not_list_already(qapp, tmp_path
     towns = {"pu": ["Pune, Maharashtra", "Puri, Odisha"], "lonavala": ["Lonavla, Maharashtra"]}
     d = SetPlaceDialog(None, "Set place", "intro", groups, False,
                        lambda text: asked.append(text) or towns.get(text, []))
-    d.entry.setText("pu")
+    type_in(d.entry, "pu")
     assert [i.data(ROLE) for i in d._visible_places()] == ["Pune, Maharashtra", "Puri, Odisha"]
-    d.entry.setText("lonavala")  # a town found by another of its names is offered though the text differs
+    type_in(d.entry, "lonavala")  # a town found by another of its names is offered though the text differs
     assert [i.data(ROLE) for i in d._visible_places()] == ["Lonavla, Maharashtra"] and asked[-1] == "lonavala"
     QTest.keyClick(d.entry, Qt.Key.Key_Down)
     assert d.value() == ("set", "Lonavla, Maharashtra")
-    d.entry.setText("zzz")
+    type_in(d.entry, "zzz")
     assert d.choices.isHidden() and d.value() == ("set", "zzz")
     d.reject()
 
@@ -162,7 +183,7 @@ def test_set_place_dialog_shrinks_with_its_list_and_keeps_the_box_where_it_was(q
     d.show()
     qapp.processEvents()
     tall, box = d.height(), d.entry.mapTo(d, d.entry.rect().topLeft()).y()
-    d.entry.setText("Town 3")
+    type_in(d.entry, "Town 3")
     for _ in range(2):  # the list's new height reaches the panel, then the dialog
         qapp.processEvents()
     assert d.height() == tall - 4 * 35 and d.entry.mapTo(d, d.entry.rect().topLeft()).y() == box
