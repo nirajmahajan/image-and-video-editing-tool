@@ -12,7 +12,7 @@ from PIL import Image, ImageCms
 
 from app.core.decode import Decoded, decode
 from app.core.icc import differs_from_srgb, to_srgb
-from app.core.layout import compose, resize
+from app.core.layout import compose, resize, resized_size
 from app.core.probe import Probe
 from app.core.settings import Settings
 
@@ -44,7 +44,9 @@ class Previewer:
 
     def whole(self, info: PhotoInfo, settings: Settings, max_px: int) -> np.ndarray:
         source = self._source(info, settings, max_px)
-        out, icc = compose(source.small, source.icc, info.stamp_lines, settings.stamp, settings.frame)
+        h, w = source.full.shape[:2]
+        out, icc = compose(source.small, source.icc, info.stamp_lines, settings.stamp, settings.frame,
+                           full_short=min(resized_size(w, h, settings.resize)))
         return _srgb(out, icc)
 
     def close_up(self, info: PhotoInfo, settings: Settings, width: int, height: int) -> np.ndarray:

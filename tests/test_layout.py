@@ -54,6 +54,16 @@ def test_golden_layouts(kind, w, h):
     assert_matches_golden(out, f"{kind}_{w}x{h}")
 
 
+@pytest.mark.parametrize("kind", ["classic", "mat", "band"])
+@pytest.mark.parametrize(("w", "h"), [(640, 960), (960, 640), (1600, 1250), (3213, 5712), (333, 500)])
+def test_frames_keep_the_photo_on_the_8_px_jpeg_block_grid(kind, w, h):
+    # A JPEG photo moved off its 8 px blocks re-encodes far bigger at the same quality.
+    out, _ = compose(np.full((h, w, 3), 77, np.uint8), None, (), StampStyle(), FrameStyle(kind))
+    rows, cols = np.nonzero((out == 77).all(axis=-1))
+    assert rows.min() % 8 == 0 and cols.min() % 8 == 0
+    assert (rows.max() - rows.min() + 1, cols.max() - cols.min() + 1) == (h, w)
+
+
 def test_devanagari_shaped():
     assert font_dir().joinpath(FONTS[1]).exists()
     shaped = _font(FONTS[1], 60)
@@ -87,7 +97,8 @@ def test_sizes_proportional():
         outer = run_length(row)
         inner = run_length(row, outer)
         short = min(w, h)
-        measured.append((short, y1 - y0, x1 - x0, outer, inner, framed.shape[1] - 1 - x1))
+        assert outer == inner and outer % 4 == 0 and abs(outer - short * 0.004) <= 2  # on the JPEG block grid
+        measured.append((short, y1 - y0, x1 - x0, framed.shape[1] - 1 - x1 - outer - inner))
     base = measured[0][0]
     for short, *values in measured[1:]:
         for got, ref in zip(values, measured[0][1:], strict=True):
@@ -106,7 +117,7 @@ def test_auto_colour():
 
 def test_band_text_below_photo():
     photo = scene(900, 600)
-    edge = round(600 * 0.015)
+    edge = 8  # 1.5% of 600, on the 8 px JPEG block grid
     empty, _ = compose(photo, None, (), StampStyle(), FrameStyle("band"))
     assert empty.shape == (600 + 2 * edge, 900 + 2 * edge, 3)
     out, _ = compose(photo, None, LINES, StampStyle(), FrameStyle("band"))

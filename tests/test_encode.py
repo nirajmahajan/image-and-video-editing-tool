@@ -22,6 +22,19 @@ def scene(w: int, h: int, seed: int = 1) -> np.ndarray:
     return np.clip(base + rng.normal(0, 6, base.shape), 0, 255).astype(np.uint8)
 
 
+def test_a_frame_costs_auto_no_finer_step_on_a_jpeg_photo():
+    from app.core.layout import compose
+    from app.core.settings import FrameStyle, StampStyle
+
+    buf = io.BytesIO()
+    Image.fromarray(scene(1600, 1250)).save(buf, "JPEG", quality=92, subsampling=2)
+    photo = np.asarray(Image.open(buf).convert("RGB"))
+    plain = encode(photo, None, Mode.AUTO)
+    framed = encode(compose(photo, None, (), StampStyle(), FrameStyle("classic"))[0], None, Mode.AUTO)
+    assert GRID.index(framed.distance) >= GRID.index(plain.distance) - 1
+    assert len(framed.data) < len(plain.data) * 1.05
+
+
 def test_grid():
     assert len(GRID) == 59 and GRID[0] == 0.308319 and GRID[-1] == 2.998703 and 1.0 in GRID
 

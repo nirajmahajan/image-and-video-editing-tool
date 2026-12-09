@@ -26,6 +26,8 @@ if not features.check("raqm"):
 
 FONTS = ("NotoSans-Bold.ttf", "NotoSansDevanagari-Bold.ttf")
 DEFAULT_THICKNESS_PCT = {"classic": 0.4, "mat": 3.0, "band": 1.5}
+# A JPEG photo moved off its 8 px blocks re-encodes far bigger at the same quality, so a frame moves it by whole blocks.
+JPEG_BLOCK = 8
 LINE_PITCH = 1.25  # baseline to baseline, in font sizes
 MARGIN = 1.0  # from the photo's edges to the text, in font sizes
 BAND_PADDING = 0.8  # above and below the text in the caption band, in font sizes
@@ -103,16 +105,21 @@ def render_lines(template: tuple[str, ...], fields: Mapping[str, str | None]) ->
     return tuple(lines)
 
 
+def resized_size(w: int, h: int, spec: Resize) -> tuple[int, int]:
+    """The width and height `resize` gives; it never enlarges."""
+    if spec == "none":
+        return w, h
+    kind, value = spec
+    scale = value / max(h, w) if kind == "long" else value / 100
+    return (w, h) if scale >= 1 else (max(1, round(w * scale)), max(1, round(h * scale)))
+
+
 def resize(pixels: np.ndarray, spec: Resize) -> np.ndarray:
     """Lanczos; never enlarges."""
-    if spec == "none":
-        return pixels
-    kind, value = spec
     h, w = pixels.shape[:2]
-    scale = value / max(h, w) if kind == "long" else value / 100
-    if scale >= 1:
+    size = resized_size(w, h, spec)
+    if size == (w, h):
         return pixels
-    size = (max(1, round(w * scale)), max(1, round(h * scale)))
     if pixels.dtype == np.uint8:
         return np.asarray(Image.fromarray(pixels).resize(size, Image.Resampling.LANCZOS))
     channels = pixels[..., None] if pixels.ndim == 2 else pixels
@@ -132,17 +139,30 @@ class _Box:
     y1: int
 
 
+def frame_edge(short: int, frame: FrameStyle) -> int:
+    """The frame's edge in pixels on a photo whose short side is `short`, moving the photo by whole JPEG blocks."""
+    if frame.kind == "none":
+        return 0
+    pct = frame.thickness_pct if frame.thickness_pct is not None else DEFAULT_THICKNESS_PCT.get(frame.kind, 0)
+    step = JPEG_BLOCK // 2 if frame.kind == "classic" else JPEG_BLOCK  # classic puts the photo two edges in
+    return max(1, round(short * pct / 100 / step)) * step
+
+
 def compose(pixels: np.ndarray, icc: bytes | None, lines: tuple[str, ...], stamp: StampStyle,
-            frame: FrameStyle) -> tuple[np.ndarray, bytes | None]:
-    """The framed and stamped picture, and the colour profile its pixels are in."""
+            frame: FrameStyle, full_short: int | None = None) -> tuple[np.ndarray, bytes | None]:
+    """The framed and stamped picture, and the colour profile its pixels are in.
+
+    `full_short` is the short side of the output a small copy stands for: its frame is the output's, scaled down.
+    """
     colours = [frame.colour] + ([stamp.colour] if stamp.colour != "auto" else [])
     if pixels.ndim == 2 and any(len(set(c)) > 1 for c in colours):
         pixels, icc = _gray_to_rgb(pixels, icc)
     h, w = pixels.shape[:2]
     short = min(h, w)
     font_px = max(6.0, short * stamp.size_pct / 100)
-    pct = frame.thickness_pct if frame.thickness_pct is not None else DEFAULT_THICKNESS_PCT.get(frame.kind, 0)
-    edge = max(1, round(short * pct / 100)) if frame.kind != "none" else 0
+    edge = frame_edge(full_short or short, frame)
+    if full_short and edge:
+        edge = max(1, round(edge * short / full_short))
     text = _TextBlock(lines, font_px, stamp.corner[1] == "l") if lines else None
     if text and text.width > w - 2 * round(font_px * MARGIN):
         text = text.fitted(w - 2 * round(font_px * MARGIN))
