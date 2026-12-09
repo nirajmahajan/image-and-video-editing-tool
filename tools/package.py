@@ -26,6 +26,9 @@ DIST = ROOT / "dist"
 RELEASES = ROOT / "build" / "releases"
 MAC = sys.platform == "darwin"
 REPO = "https://github.com/nirajmahajan/image-and-video-editing-tool"
+# The packaged app's selftest runs on the system's own Qt platform, which loads the platform plugin users need and
+# renders with the system's fonts; offscreen on Windows finds no fonts and draws boxes.
+NATIVE_QT = {"QT_QPA_PLATFORM": "cocoa" if MAC else "windows"}
 
 
 def built_app() -> Path:
@@ -56,7 +59,7 @@ def packed_mac_exe() -> Path:
 
 def selftest(out: Path, exe: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    code = subprocess.run([str(exe), "--selftest", str(out)], timeout=600).returncode
+    code = subprocess.run([str(exe), "--selftest", str(out)], env={**os.environ, **NATIVE_QT}, timeout=600).returncode
     report = json.loads(out.read_text(encoding="utf-8"))
     print(json.dumps(report, indent=1))
     if code or report["errors"]:

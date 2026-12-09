@@ -16,7 +16,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.tools import app_data_dir  # noqa: E402
-from tools.package import NAME, PACK_TITLE, pack  # noqa: E402
+from tools.package import NAME, NATIVE_QT, PACK_TITLE, pack  # noqa: E402
 
 FIRST, SECOND = "0.0.1", "0.0.2"
 WORK = Path(__file__).resolve().parent.parent / "build" / "installer-test"
@@ -43,7 +43,7 @@ def selftest(name: str, **env: str) -> dict:
     the same arguments, so the report comes from the restarted app."""
     out = WORK / f"{name}.json"
     out.unlink(missing_ok=True)
-    subprocess.run([str(EXE), "--selftest", str(out)], env={**os.environ, **env}, timeout=600)
+    subprocess.run([str(EXE), "--selftest", str(out)], env={**os.environ, **NATIVE_QT, **env}, timeout=600)
     wait_for(out.name, out.exists, seconds=600)
     wait_for("the app to quit", lambda: not any(p.info["name"] == f"{NAME}.exe"
                                                 for p in psutil.process_iter(["name"])))
