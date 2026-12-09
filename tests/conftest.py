@@ -175,16 +175,24 @@ def qapp() -> Any:
     return app
 
 
+def run_events(seconds: float) -> None:
+    """Runs the Qt event loop for a while, as the app's own loop does, with the app's other threads running too."""
+    from PySide6.QtTest import QTest
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        QTest.qWait(1)
+        time.sleep(0.009)  # QTest.qWait holds Python's lock, which would stall playback and sound threads
+
+
 def wait_until(condition: Callable[[], object], timeout: float = 20.0,
                describe: Callable[[], str] | None = None) -> None:
     """Runs the Qt event loop until `condition()` holds; `describe` says what the window showed instead."""
-    from PySide6.QtTest import QTest
-
     deadline = time.monotonic() + timeout
     while not condition():
         if time.monotonic() > deadline:
             raise AssertionError("timed out waiting for the window" + (f": {describe()}" if describe else ""))
-        QTest.qWait(10)
+        run_events(0.01)
 
 
 @pytest.fixture

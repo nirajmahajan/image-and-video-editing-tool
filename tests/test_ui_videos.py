@@ -14,7 +14,7 @@ from app.ui.videos import VideosWorkspace, clock
 from app.ui.workers import VideoWorker
 from app.video.model import Clip, Crop, RenderResult, TitleCard, VideoError, VideoSettings
 from app.video.probe import VideoInfo, probe
-from tests.conftest import wait_until
+from tests.conftest import run_events, wait_until
 
 SIZES = {"beach.mp4": (1280, 720), "phone.mov": (720, 1280), "broken.mp4": None}
 
@@ -260,14 +260,14 @@ def test_the_picture_follows_the_sound_and_skips_frames_it_is_late_for(qapp, vid
     playback.ended.connect(lambda: ended.append(True))
     playback.play(probe(videos.main), 1.0, 2.0)
     wait_until(lambda: frames)
-    QTest.qWait(300)
+    run_events(0.3)
     assert frames == [1.0]  # the first frame shows at once; the next waits for the sound
     clock.at = 1.5
     wait_until(lambda: frames[-1] == 1.5)
     assert max(frames) == 1.5 and len(frames) < 6  # most frames already past were skipped
     clock.at = 1.95
     wait_until(lambda: frames[-1] > 1.9)
-    QTest.qWait(100)
+    run_events(0.1)
     assert not ended and max(frames) <= 1.95  # the last frame lasts until the sound reaches the end
     clock.at = 2.0
     wait_until(lambda: ended)
