@@ -2,7 +2,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from app.core.settings import FrameStyle, Mode, Settings, StampStyle
+from app.core.settings import DEFAULT_PASS_MARK, FrameStyle, Mode, Settings, StampStyle
 from app.workspace.prefs import (
     PRESETS,
     SAVED_PLACES_MAX,
@@ -39,6 +39,19 @@ def test_old_prefs_file_loads(tmp_path):
     assert (p.preset, p.owner, p.saved_places) == ("Google Photos", "© Me", ["Pune"])
     (tmp_path / "prefs.json").write_text("{not json", encoding="utf-8")
     assert load_prefs(tmp_path) == Prefs()
+
+
+def test_old_default_pass_mark_moves_to_the_new_one(tmp_path):
+    def loaded(data):
+        (tmp_path / "prefs.json").write_text(json.dumps(data), encoding="utf-8")
+        return load_prefs(tmp_path).settings.pass_mark
+
+    assert DEFAULT_PASS_MARK == 80
+    assert loaded({"settings": {"pass_mark": 90.0}}) == DEFAULT_PASS_MARK  # written by 0.1.0, where 90 was the default
+    assert loaded({"settings": {"pass_mark": 86.0}}) == 86  # the user's own choice
+    assert loaded({"version": 2, "settings": {"pass_mark": 90.0}}) == 90  # chosen after the default changed
+    save_prefs(tmp_path, Prefs(settings=Settings(pass_mark=90.0)))
+    assert load_prefs(tmp_path).settings.pass_mark == 90
 
 
 def test_prefs_roundtrip(tmp_path):

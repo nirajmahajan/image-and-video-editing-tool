@@ -40,6 +40,7 @@ class FrameStyle:
 
 
 DEFAULT_TEMPLATE = ("{owner}", "{place}", "{date}")
+DEFAULT_PASS_MARK = 80.0
 
 
 @dataclass(frozen=True)
@@ -50,7 +51,7 @@ class Settings:
     frame: FrameStyle = field(default_factory=FrameStyle)
     resize: Resize = "none"
     mode: Mode = Mode.AUTO
-    pass_mark: float = 90.0
+    pass_mark: float = DEFAULT_PASS_MARK
     manual_step: int | None = None
     target_mb: float | None = None
     lossless_png: bool = False

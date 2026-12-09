@@ -229,7 +229,7 @@ Resampling is Lanczos. Images are never enlarged.
 2. **Encoder:** jpegli built from a pinned google/jpegli commit, statically linked into our own small C wrapper. Settings: YCbCr 4:4:4, adaptive quantisation on, XYB off, baseline (not progressive), single-threaded.
 3. **Candidates:** a fixed, ordered grid `round(1.04**k, 6)` for k = −30…28: 59 distances from 0.308319 to 2.998703, with 1.0 exactly on it. The search only ever picks grid values.
 4. **Scoring:** decode each candidate with libjpeg-turbo (Pillow), the decoder viewers use. Compute SSIMULACRA2 with fssimu2 at a pinned commit on 1024×1024 tiles aligned to 16 px; the last tile in a row or column runs to the edge. The score is the worst tile. fssimu2 scores 0.1–1.5 below the reference implementation, so replacing it means setting the pass mark again.
-5. **Pass mark:** worst tile ≥ 90, set in phase 0 by comparing crops at 100% and 200%: 85 visibly flattens fine grain, 90 shows no difference. The threshold is a setting.
+5. **Pass mark:** worst tile ≥ 80 by default; the threshold is a setting. Phase 0 set 90, where nothing differs even at 200%. It moved to 80 after the first real run: on iPhone JPEGs no difference shows at 400%. An iPhone JPEG came out 37% smaller than the original (8% at 90), and the camera samples 24–67% smaller than at 90. On raw sources 80 smooths some fine grain on flat colour (about 40% of it on the Fujifilm test card), seen only zoomed in. Saved settings from 0.1.0 that hold the old default, 90, load as 80.
 6. **Search:** score all tiles at distance 1.0. Keep the 8 worst tiles and bisect the grid on them. Verify the winner on all tiles; on failure, step down the grid until it passes. If even the finest step fails (heavy noise), the finest step is used and the report says the photo is below the pass mark.
 7. **Guard:** for JPEG input with no pixel changes, keep the original if the saving is under 10%.
 
@@ -408,7 +408,7 @@ The installer needs no admin rights. It installs per-user, adds Start-menu and d
 | Risk | Handling |
 |---|---|
 | jpegli has no official releases | Pin a commit and build in CI for both OS |
-| The pass mark may be too strict or too loose | Set at 90 by the phase-0 visual check; the threshold is a setting |
+| The pass mark may be too strict or too loose | 80 by default, from visual checks on phone and camera photos; the threshold is a setting |
 | Raws LibRaw can't decode yet | Embedded preview fallback, flagged; fixed by upgrading LibRaw |
 | Very large images (100–200 MP panoramas) need 4.7–9.2 GB at the phase-0 rate | Phase 1 lowers the per-pixel peak of the Auto search; until then such a photo runs alone and the report warns when it exceeds available RAM |
 | Auto mode is slow on an old PC | Memory-aware parallelism, in-process encoding, tile scoring, below-normal priority, ETA shown; Manual mode stays available |

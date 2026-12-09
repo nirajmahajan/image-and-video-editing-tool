@@ -11,6 +11,7 @@ from PIL import Image
 
 from app.core.encode import GRID, ONE, Mode, _scoring_space, encode, png, tiles
 from app.core.icc import differs_from_srgb
+from app.core.settings import DEFAULT_PASS_MARK
 from tests.conftest import allocated_peak
 from app.core.icc import ADOBE_RGB_ICC, DISPLAY_P3_ICC, SRGB_ICC
 
@@ -55,7 +56,7 @@ def test_tiles_cover_without_duplicates(n):
 def test_auto_matches_phase0(raw):
     with rawpy.imread(str(raw("pixel.dng"))) as r:
         pixels = r.postprocess(use_camera_wb=True, output_bps=8, output_color=rawpy.ColorSpace.sRGB)
-    out = encode(pixels, None, Mode.AUTO)
+    out = encode(pixels, None, Mode.AUTO, pass_mark=90.0)
     assert out.distance == 0.474642
     assert out.worst is not None and out.worst >= 90 and not out.below_pass_mark
 
@@ -106,7 +107,7 @@ def test_wide_gamut_scored_in_srgb():
     out = encode(scene(1100, 800), DISPLAY_P3_ICC, Mode.AUTO)
     with Image.open(io.BytesIO(out.data)) as im:
         assert im.info["icc_profile"] == DISPLAY_P3_ICC
-    assert out.worst is not None and out.worst >= 90
+    assert out.worst is not None and out.worst >= DEFAULT_PASS_MARK
 
 
 def test_untagged_output_has_no_profile():
@@ -138,7 +139,7 @@ def test_gray_and_sixteen_bit_auto():
     with Image.open(io.BytesIO(out.data)) as im:
         assert im.mode == "L"
     deep = (scene(1100, 700).astype(np.uint16) * 257)
-    assert encode(deep, None, Mode.AUTO).worst >= 90
+    assert encode(deep, None, Mode.AUTO).worst >= DEFAULT_PASS_MARK
 
 
 def test_scoring_space_makes_no_whole_image_temporaries():

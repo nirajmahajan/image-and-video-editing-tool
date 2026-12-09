@@ -378,8 +378,8 @@ class SettingsPanel(QFrame):
             self.flags[name] = box
         self.home = _narrow(QComboBox())
         self.home.activated.connect(lambda _i: self._change(home_country=self.home.currentData() or None))
-        self.pass_mark_row = _field("Pass mark for Auto", self.pass_mark, "90 looks the same as the original. "
-                                    "Higher keeps more detail and makes larger files.")
+        self.pass_mark_row = _field("Pass mark for Auto", self.pass_mark, "80 looks the same as the original at full "
+                                    "size. Higher keeps more fine grain and makes larger files.")
         more = QWidget()
         more.setLayout(column(
             _field("Date format", self.date_format),

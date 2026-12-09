@@ -8,9 +8,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, DEFAULT_TEMPLATE, FrameStyle, Mode, Settings, StampStyle
+from app.core.settings import (
+    DATE_FORMATS,
+    DEFAULT_OWNER,
+    DEFAULT_PASS_MARK,
+    DEFAULT_TEMPLATE,
+    FrameStyle,
+    Mode,
+    Settings,
+    StampStyle,
+)
 
 PREFS_FILE = "prefs.json"
+PREFS_VERSION = 2
+OLD_DEFAULT_PASS_MARK = 90.0  # version 1 saved it with every setting, so a 90 there is the old default, not a choice
 SAVED_PLACES_MAX = 50
 DEFAULT_PRESET = "Google Photos"
 
@@ -166,8 +177,11 @@ def load_prefs(app_dir: Path) -> Prefs:
         return Prefs()
     defaults = Prefs()
     preset = data.get("preset")
+    settings = settings_from_json(data.get("settings") or {})
+    if data.get("version", 1) < 2 and settings.pass_mark == OLD_DEFAULT_PASS_MARK:
+        settings = dataclasses.replace(settings, pass_mark=DEFAULT_PASS_MARK)
     return Prefs(
-        settings=settings_from_json(data.get("settings") or {}),
+        settings=settings,
         preset=preset if preset in PRESETS else defaults.preset,
         owner=str(data.get("owner", defaults.owner)),
         saved_places=[str(p) for p in data.get("saved_places", [])][:SAVED_PLACES_MAX],
@@ -178,7 +192,7 @@ def load_prefs(app_dir: Path) -> Prefs:
 def save_prefs(app_dir: Path, p: Prefs) -> None:
     app_dir.mkdir(parents=True, exist_ok=True)
     part = app_dir / (PREFS_FILE + ".part")
-    part.write_text(json.dumps({"settings": settings_to_json(p.settings), "preset": p.preset, "owner": p.owner,
-                                "saved_places": p.saved_places, "window": p.window}, ensure_ascii=False, indent=1),
-                    encoding="utf-8")
+    part.write_text(json.dumps({"version": PREFS_VERSION, "settings": settings_to_json(p.settings), "preset": p.preset,
+                                "owner": p.owner, "saved_places": p.saved_places, "window": p.window},
+                               ensure_ascii=False, indent=1), encoding="utf-8")
     part.replace(app_dir / PREFS_FILE)

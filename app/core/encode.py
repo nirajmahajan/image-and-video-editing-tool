@@ -13,7 +13,7 @@ from PIL import Image, ImageCms
 
 from app.core import icc as icc_profiles
 from app.core.native import jpegli_encode, ssimulacra2
-from app.core.settings import Mode
+from app.core.settings import DEFAULT_PASS_MARK, Mode
 
 GRID: tuple[float, ...] = tuple(round(1.04**k, 6) for k in range(-30, 29))
 ONE = GRID.index(1.0)
@@ -32,7 +32,7 @@ class Encoded:
     below_pass_mark: bool
 
 
-def encode(pixels: np.ndarray, icc: bytes | None, mode: Mode, *, pass_mark: float = 90.0,
+def encode(pixels: np.ndarray, icc: bytes | None, mode: Mode, *, pass_mark: float = DEFAULT_PASS_MARK,
            manual_step: int | None = None, target_bytes: int | None = None, lossless_png: bool = False) -> Encoded:
     match mode:
         case Mode.UNCHANGED if lossless_png:
