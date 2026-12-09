@@ -7,13 +7,15 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QByteArray, QSize, Qt
-from PySide6.QtGui import QImage, QPainter, QPixmap
+from PySide6.QtGui import QIcon, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 APP_TITLE = "Image & Video Tool"
 ASSETS = Path(__file__).resolve().parent / "assets"
 ARROW = ASSETS / "chevron-down.svg"
 ARROW_UP = ASSETS / "chevron-up.svg"
+APP_ICON = ASSETS / "app-icon.svg"
+APP_ICON_SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 BG, PANEL, BORDER, LINE = "#F2F3F5", "#FFFFFF", "#DFE3E8", "#C9CFD6"
 TEXT, MUTED, FAINT = "#1A1D21", "#5B6470", "#8A929C"
@@ -26,6 +28,7 @@ QSS = f"""
 #root {{ background: {BG}; }}
 #topbar {{ background: {PANEL}; border-bottom: 1px solid {BORDER}; }}
 #bottombar {{ background: {PANEL}; border-top: 1px solid {BORDER}; }}
+#updatebar {{ background: {ACCENT_SOFT}; border-bottom: 1px solid {BORDER}; }}
 #panel {{ background: {PANEL}; border: 1px solid {BORDER}; border-radius: 10px; }}
 #app {{ font-size: 15px; font-weight: 600; }}
 #h1 {{ font-size: 17px; font-weight: 600; }}
@@ -183,6 +186,24 @@ def icon(name: str, colour: str = MUTED, size: int = 18) -> QPixmap:
     p.end()
     pm.setDevicePixelRatio(2)
     return pm
+
+
+def app_icon_image(size: int) -> QImage:
+    img = QImage(size, size, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
+    p = QPainter(img)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    QSvgRenderer(str(APP_ICON)).render(p)
+    p.end()
+    return img
+
+
+def app_icon() -> QIcon:
+    """Drawn at each size window and task bars use, so none is a blurred scale of another."""
+    out = QIcon()
+    for size in APP_ICON_SIZES:
+        out.addPixmap(QPixmap.fromImage(app_icon_image(size)))
+    return out
 
 
 def to_qimage(a: np.ndarray) -> QImage:

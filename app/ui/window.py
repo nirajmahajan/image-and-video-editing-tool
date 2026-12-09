@@ -18,7 +18,7 @@ from app.jobs.plan import Batch
 from app.jobs.scheduler import Progress
 from app.ui.canvas import State
 from app.ui.dialogs import ConfirmDialog, DoneAction, DoneDialog
-from app.ui.kit import boxed, button, column, combo, label, row
+from app.ui.kit import boxed, button, column, combo, icon_label, label, remove_button, row
 from app.ui.settings_panel import SettingsPanel
 from app.ui.sources import SourcesPanel, count_text, duration_text, size_text
 from app.ui.theme import ACCENT, APP_TITLE, WARN, icon
@@ -79,11 +79,12 @@ class MainWindow(QWidget):
         body = row(self.sources, self.centre, self.settings, spacing=14, margins=(14, 14, 14, 14))
         body.setStretch(1, 1)
         top = self._top_bar()
+        self.update_bar = self._update_bar()
         photos_page = QWidget()
         photos_page.setLayout(column(body, self._bottom_bar(), spacing=0))
         self.workspaces = QStackedWidget()
         self.workspaces.addWidget(photos_page)
-        self.setLayout(column(top, self.workspaces, spacing=0))
+        self.setLayout(column(top, self.update_bar, self.workspaces, spacing=0))
 
         self.sources.add_requested.connect(self.add_inputs)
         self.sources.remove_requested.connect(self.remove_inputs)
@@ -126,6 +127,17 @@ class MainWindow(QWidget):
                         self.preset_label, self.preset, spacing=18, margins=(20, 0, 16, 0)), "topbar")
         bar.setFixedHeight(54)
         return bar
+
+    def _update_bar(self) -> QFrame:
+        self.update_text = label("")
+        bar = boxed(row(icon_label("check", ACCENT), self.update_text, None, remove_button("Close", lambda: bar.hide()),
+                        spacing=10, margins=(20, 6, 16, 6)), "updatebar")
+        bar.hide()
+        return bar
+
+    def show_update_ready(self, version: str) -> None:
+        self.update_text.setText(f"Version {version} is ready. It opens the next time you start the app.")
+        self.update_bar.show()
 
     def open_paths(self, paths: Sequence[Path]) -> None:
         """Video files go to Videos, which is then shown; folders and everything else go to Photos."""
