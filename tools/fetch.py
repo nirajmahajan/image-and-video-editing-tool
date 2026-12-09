@@ -1,4 +1,4 @@
-"""Downloads the pinned ExifTool, place database, fonts and (on Windows) ffmpeg into app/_vendor/."""
+"""Downloads the pinned ExifTool, place database, fonts and ffmpeg into app/_vendor/."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ NOTO = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd139
 OFL = "https://raw.githubusercontent.com/notofonts"
 # A month-end build: BtbN keeps those, and deletes the daily ones after about two weeks.
 FFMPEG = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45"
+# Martin Riedl's static, GPL macOS builds; a versioned folder, which stays.
+FFMPEG_MAC = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1"
 
 
 def unpack_exiftool_tar(archive: Path, dest: Path) -> None:
@@ -60,6 +62,23 @@ def unpack_ffmpeg_zip(archive: Path, dest: Path) -> None:
                 needed.discard(inner)
     if needed:
         sys.exit(f"{archive.name}: missing {', '.join(sorted(needed))}")
+
+
+def unpack_mac_tool(name: str) -> Callable[[Path, Path], None]:
+    """One static macOS program from its zip; it may link only to the system's own libraries."""
+
+    def unpack(archive: Path, dest: Path) -> None:
+        with zipfile.ZipFile(archive) as z:
+            member = next(m for m in z.namelist() if Path(m).name == name)
+            (dest / name).write_bytes(z.read(member))
+        (dest / name).chmod(0o755)
+        links = subprocess.run(["otool", "-L", str(dest / name)], capture_output=True, text=True, check=True).stdout
+        foreign = [line.split()[0] for line in links.splitlines()[1:]
+                   if not line.strip().startswith(("/usr/lib/", "/System/Library/"))]
+        if foreign:
+            sys.exit(f"{name} links to libraries outside macOS: {', '.join(foreign)}")
+
+    return unpack
 
 
 def copy_as(name: str) -> Callable[[Path, Path], None]:
@@ -99,6 +118,10 @@ ASSETS = (
           copy_as("OFL-NotoSansDevanagari.txt")),
     Asset("ffmpeg", f"{FFMPEG}/ffmpeg-n9.1-7-gb19b76de55-win64-gpl-shared-9.1.zip",
           "65b78c3dd8e2885e1ac98f8ff39ae04fde4d88e9373fe30f24b87a4644ff3df4", unpack_ffmpeg_zip, "win32"),
+    Asset("ffmpeg", f"{FFMPEG_MAC}/ffmpeg.zip",
+          "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1", unpack_mac_tool("ffmpeg"), "darwin"),
+    Asset("ffmpeg", f"{FFMPEG_MAC}/ffprobe.zip",
+          "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd", unpack_mac_tool("ffprobe"), "darwin"),
 )
 
 

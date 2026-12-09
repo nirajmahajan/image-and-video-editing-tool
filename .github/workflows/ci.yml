@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+env:
+  VPK_VERSION: "1.2.161"
+
 jobs:
   test:
     strategy:
@@ -44,10 +50,110 @@ jobs:
       - run: uv sync --locked
       - run: uv run --no-sync python native/build.py
       - run: uv run --no-sync python tools/fetch.py
-      - if: runner.os == 'macOS'
-        run: brew install ffmpeg
       - run: uv run --no-sync pytest -q -n 2 --junitxml=junit.xml
       - run: uv run --no-sync python tools/measure.py
 
       - if: failure() && hashFiles('junit.xml') != ''
         run: uv run --no-sync python tools/ci_annotate.py junit.xml
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.7"
+          python-version: "3.13"
+
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "9.0.x"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/src
+            build/downloads
+          key: sources-${{ runner.os }}-${{ hashFiles('native/build.py', 'tools/fetch.py') }}
+
+      - run: uv sync --locked
+      - run: uv run --no-sync python native/build.py
+      - run: uv run --no-sync python tools/fetch.py
+      - run: dotnet tool install --global vpk --version "$VPK_VERSION"
+
+      - name: Build
+        run: uv run --no-sync python tools/package.py build
+
+      - name: Selftest of the build
+        run: uv run --no-sync python tools/package.py selftest build/selftest-build.json
+
+      - if: runner.os == 'Windows'
+        name: Install, update and uninstall
+        run: uv run --no-sync python tools/installer_test.py
+
+      - name: Pack this version
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(uv run --no-sync python -c "import app; print(app.__version__)")
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match app/__init__.py version $version"
+              exit 1
+            fi
+            uv run --no-sync python tools/package.py previous
+          fi
+          uv run --no-sync python tools/package.py pack "$version"
+
+      - if: runner.os == 'macOS'
+        name: Selftest of the packed app
+        run: uv run --no-sync python tools/package.py selftest-packed build/selftest-packed.json
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: package-${{ runner.os }}
+          path: |
+            build/releases
+            build/selftest-*.json
+            build/selftest/window.png
+            build/installer-test/*.json
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "9.0.x"
+      - run: dotnet tool install --global vpk --version "$VPK_VERSION"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+      # The Windows upload makes the release as a draft; the Mac upload joins it and publishes both.
+      - name: Publish
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          repo="${{ github.server_url }}/${{ github.repository }}"
+          name="Image & Video Tool ${GITHUB_REF_NAME#v}"
+          vpk upload github --repoUrl "$repo" --token "$GITHUB_TOKEN" --tag "$GITHUB_REF_NAME" \
+            --releaseName "$name" --outputDir package-Windows/releases --channel win
+          vpk upload github --repoUrl "$repo" --token "$GITHUB_TOKEN" --tag "$GITHUB_REF_NAME" \
+            --releaseName "$name" --outputDir package-macOS/releases --channel osx --merge --publish

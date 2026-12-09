@@ -21,7 +21,7 @@ from app.tools import app_data_dir
 from app.ui.theme import APP_TITLE, QSS, app_icon
 from app.ui.window import MainWindow
 from app.ui.workers import BatchWorker, PreviewWorker, SessionWorker, ThumbLoader
-from app.updates import download_update, handle_install_events, packaged
+from app.updates import download_update, packaged
 from app.workspace.prefs import load_prefs
 from app.workspace.session import Session
 
@@ -79,7 +79,6 @@ def _log_to_file(path: Path) -> None:
 
 
 def main() -> int:
-    handle_install_events()
     if len(sys.argv) == 3 and sys.argv[1] == "--selftest":
         from app.selftest import run
 

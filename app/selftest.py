@@ -138,5 +138,7 @@ def run(out: Path) -> int:
             errors[name] = traceback.format_exc(limit=4)
         report.setdefault("seconds", {})[name] = round(time.monotonic() - start, 2)
     report["errors"] = errors
-    out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    part = out.with_name(out.name + ".part")
+    part.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    part.replace(out)  # whole, for a caller waiting for the file to appear
     return 1 if errors else 0

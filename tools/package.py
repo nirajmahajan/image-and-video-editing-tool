@@ -2,6 +2,7 @@
 
   package.py build              PyInstaller: dist/ImageVideoTool (Windows) or dist/ImageVideoTool.app (macOS)
   package.py selftest OUT.json  runs the built app's selftest; fails when any part does
+  package.py selftest-packed OUT.json   the same, on the Mac app in the portable zip that `pack` made
   package.py previous           vpk: the latest published release into build/releases, so the next pack adds a delta
   package.py pack VERSION       vpk: installer and update packages for VERSION into build/releases
 """
@@ -22,8 +23,6 @@ BUNDLE_ID = "io.github.nirajmahajan.imagevideotool"
 ICONS = ROOT / "build" / "icons"
 DIST = ROOT / "dist"
 RELEASES = ROOT / "build" / "releases"
-
-
 MAC = sys.platform == "darwin"
 REPO = "https://github.com/nirajmahajan/image-and-video-editing-tool"
 
@@ -46,9 +45,17 @@ def build() -> Path:
     return built_app()
 
 
-def selftest(out: Path) -> None:
+def packed_mac_exe() -> Path:
+    """The app inside the portable zip vpk made, as signed by vpk; ditto keeps the bundle's symlinks and signature."""
+    unpacked = ROOT / "build" / "portable"
+    shutil.rmtree(unpacked, ignore_errors=True)
+    subprocess.run(["ditto", "-x", "-k", str(RELEASES / f"{NAME}-osx-Portable.zip"), str(unpacked)], check=True)
+    return next(unpacked.glob("*.app")) / "Contents" / "MacOS" / NAME
+
+
+def selftest(out: Path, exe: Path) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    code = subprocess.run([str(built_exe()), "--selftest", str(out)], timeout=600).returncode
+    code = subprocess.run([str(exe), "--selftest", str(out)], timeout=600).returncode
     report = json.loads(out.read_text(encoding="utf-8"))
     print(json.dumps(report, indent=1))
     if code or report["errors"]:
@@ -56,19 +63,23 @@ def selftest(out: Path) -> None:
 
 
 def previous(releases: Path = RELEASES) -> None:
-    subprocess.run(["vpk", "download", "github", "--repoUrl", REPO, "--outputDir", str(releases)], check=True)
+    token = ["--token", os.environ["GITHUB_TOKEN"]] if os.environ.get("GITHUB_TOKEN") else []
+    subprocess.run(["vpk", "download", "github", "--repoUrl", REPO, *token, "--outputDir", str(releases)], check=True)
 
 
 def pack(version: str, releases: Path = RELEASES) -> None:
     """Installer and update packages for `version`; a full package of an earlier version in `releases` adds a delta."""
-    icon = ICONS / ("app.icns" if MAC else "app.ico")
     args = ["--packId", NAME, "--packVersion", version, "--packTitle", TITLE, "--packDir", str(built_app()),
-            "--mainExe", f"{NAME}" if MAC else f"{NAME}.exe", "--icon", str(icon), "--outputDir", str(releases)]
+            "--outputDir", str(releases)]
+    env = dict(os.environ)
     if MAC:
-        args += ["--bundleId", BUNDLE_ID]
+        # vpk adds its updater to the bundle, which breaks PyInstaller's signature; "-" signs it again, ad hoc.
+        args += ["--mainExe", NAME, "--signEntitlements", str(ROOT / "packaging" / "entitlements.plist")]
+        env["VPK_SIGN_APP_IDENTITY"] = "-"
     else:
-        args += ["--shortcuts", "Desktop,StartMenuRoot"]
-    subprocess.run(["vpk", "pack", *args], check=True)
+        args += ["--mainExe", f"{NAME}.exe", "--runtime", "win-x64", "--icon", str(ICONS / "app.ico"),
+                 "--shortcuts", "Desktop,StartMenuRoot", "--noPortable"]
+    subprocess.run(["vpk", "pack", *args], check=True, env=env)
 
 
 if __name__ == "__main__":
@@ -76,7 +87,9 @@ if __name__ == "__main__":
         case ["build"]:
             print(build())
         case ["selftest", out]:
-            selftest(Path(out))
+            selftest(Path(out), built_exe())
+        case ["selftest-packed", out]:
+            selftest(Path(out), packed_mac_exe())
         case ["previous"]:
             previous()
         case ["pack", version]:
