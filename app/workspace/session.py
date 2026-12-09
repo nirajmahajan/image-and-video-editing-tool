@@ -164,8 +164,8 @@ class Session:
 
     def _resolve(self) -> None:
         if self.scan:
-            self._shots, self._others = resolve_shots(self.scan, self.settings, self.overrides, self.et,
-                                                      self.app_dir, self.digests)
+            resolved = resolve_shots(self.scan, self.settings, self.overrides, self.et, self.app_dir, self.digests)
+            self._shots, self._others = resolved.shots, resolved.copies
         self._by_src = {s.src: s for s in self._shots}
         self._version += 1
 

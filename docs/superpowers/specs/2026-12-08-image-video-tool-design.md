@@ -274,7 +274,7 @@ Both are detected by their standard metadata containers, not by device.
 
 ### 6.12 Output
 - **Location:** the output root is chosen by the user (default: `<input folder> (processed)` next to the input). The subfolder structure is mirrored, outputs are `.jpg` (or `.png` in lossless mode), and the base name is kept.
-- **Other files:** files the photo pipeline doesn't process are copied byte for byte with their file dates kept, so the output folder is complete for upload. This covers videos, animated images, unreadable files, and the raw half of a raw + processed shot when "use processed" is on. Setting: "Copy other files unchanged" (on).
+- **Other files:** media the photo pipeline doesn't process is copied byte for byte with its file dates kept, so the output folder is complete for upload. This covers videos, animated images, unreadable photos, and the raw half of a raw + processed shot when "use processed" is on. Setting: "Copy videos too" (on). Files that are neither photos nor videos (documents, archives, web pages, unmatched sidecars) are never copied; the report lists them as skipped, "not a photo or video".
 - **Name collisions:** if the existing file is byte-identical, it is skipped. Otherwise the new file gets ` (2)`. Earlier outputs are never deleted.
 - **Re-running** an interrupted batch skips finished files, because outputs are deterministic.
 

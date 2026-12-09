@@ -11,6 +11,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from app.core.dates import CaptureDate, capture_date, typed_date
 from app.core.decode import Reader, reader
@@ -35,6 +36,7 @@ ALREADY_STAMPED = frozenset({Origin.OURS_OTHER, Origin.OURS_UNTAGGED, Origin.OLD
 VIDEO = "video — Videos workspace"
 ANIMATED = "animated image"
 RAW_HALF = "raw half of a raw + processed shot"
+NOT_MEDIA = "not a photo or video"
 ALREADY_PROCESSED = "already processed with these settings"
 ALREADY_COPIED = "already copied"
 # Rough upper bounds of output bytes per pixel, for the free-space warning only.
@@ -180,14 +182,14 @@ def plan_scan(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool
               digests: Mapping[Path, str] | None = None, disk_free: Callable[[Path], int] = free_space) -> Batch:
     if _out_root(settings.out_root, scan.base or scan.roots[0], list(scan.roots)) != scan.out_root:
         raise PlanError("Scan again: the output folder changed")
-    shots, others = resolve_shots(scan, settings, overrides, et, app_dir, digests)
+    shots, others, left_out = resolve_shots(scan, settings, overrides, et, app_dir, digests)
     photos = [_photo_job(shot, scan, settings, et) for shot in shots]
     copies = [CopyJob(src, scan.out_dir(src) / src.name, reason) for src, reason in others]
 
     names = _Names()
     planned_photos: list[PhotoJob] = []
     planned_copies: list[CopyJob] = []
-    skipped: list[tuple[Path, str]] = []
+    skipped: list[tuple[Path, str]] = list(left_out)
     needed = 0
     for job in sorted([*photos, *copies], key=lambda j: str(j.src)):
         if isinstance(job, CopyJob):
@@ -245,10 +247,11 @@ def _walk(items: list[Path], out_root: Path) -> dict[Path, Path]:
     return found
 
 
-def _shots(probes: Mapping[Path, Probe], readers: Mapping[Path, Reader | None],
-           use_raw: bool) -> tuple[list[tuple[Path, tuple[Path, ...]]], list[tuple[Path, str]]]:
-    """Photos as (pixel source, metadata sources), and the files to copy with the reason."""
+def _shots(probes: Mapping[Path, Probe], readers: Mapping[Path, Reader | None], use_raw: bool
+           ) -> tuple[list[tuple[Path, tuple[Path, ...]]], list[tuple[Path, str]], list[tuple[Path, str]]]:
+    """Photos as (pixel source, metadata sources), the media files to copy, and the files left out, with reasons."""
     others: list[tuple[Path, str]] = []
+    left_out: list[tuple[Path, str]] = []
     groups: dict[tuple[Path, str], tuple[list[Path], list[Path]]] = defaultdict(lambda: ([], []))
     for path, p in probes.items():
         if (p.mime or "").startswith("video/"):
@@ -256,7 +259,7 @@ def _shots(probes: Mapping[Path, Probe], readers: Mapping[Path, Reader | None],
         elif p.animated:
             others.append((path, ANIMATED))
         elif (kind := readers[path]) is None:
-            others.append((path, f"not an image ({p.file_type})" if p.file_type else "not an image"))
+            left_out.append((path, f"{NOT_MEDIA} ({p.file_type})" if p.file_type else NOT_MEDIA))
         else:
             groups[path.parent, path.stem.casefold()][kind != "libraw"].append(path)
     shots: list[tuple[Path, tuple[Path, ...]]] = []
@@ -268,7 +271,7 @@ def _shots(probes: Mapping[Path, Probe], readers: Mapping[Path, Reader | None],
                 others.append((shot[0], RAW_HALF))
         else:
             shots.extend((path, (path,)) for path in raws + processed)
-    return shots, others
+    return shots, others, left_out
 
 
 def _same_time(a: Probe, b: Probe) -> bool:
@@ -287,19 +290,25 @@ def _sidecar_for(metadata_from: tuple[Path, ...], sidecars: Mapping[tuple[Path, 
     return next((sidecars[k] for k in keys if k in sidecars), None)
 
 
+class Resolved(NamedTuple):
+    shots: list[Shot]
+    copies: list[tuple[Path, str]]  # videos and other media the photo step leaves as they are, with the reason
+    left_out: list[tuple[Path, str]]  # documents and every other file that is neither a photo nor a video
+
+
 def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: ExifTool, app_dir: Path,
-                  digests: Mapping[Path, str] | None = None) -> tuple[list[Shot], list[tuple[Path, str]]]:
-    """The photos with their date, place and stamp lines, and the other files with the reason they are copied.
+                  digests: Mapping[Path, str] | None = None) -> Resolved:
+    """The photos with their date, place and stamp lines; the media files to copy; and the files left out.
 
     Photo overrides are keyed by the content hash of a shot's processed file, which stays the same whichever half
     gives the pixels. Without `digests`, hashes are computed when some photo override exists; with them, the caller
     has hashed every file an override could match, and a file missing from them has none.
     """
     probes = scan.probes
-    pairs, others = _shots(probes, scan.readers, settings.use_raw)
+    pairs, others, left_out = _shots(probes, scan.readers, settings.use_raw)
     sidecars = _sidecars(probes)
     attached = {src: _sidecar_for(metadata_from, sidecars) for src, metadata_from in pairs}
-    others = [(src, reason) for src, reason in others if src not in attached.values()]
+    left_out = [(src, reason) for src, reason in left_out if src not in attached.values()]
     keyed = digests is None and any(fo.photo for fo in overrides.values())
     known = digests or {}
     rows = []
@@ -327,7 +336,7 @@ def resolve_shots(scan: Scan, settings: Settings, overrides: Overrides, et: Exif
                               settings.date_format)
         shots.append(Shot(src, metadata_from, sidecar, merged, digest, date, places[src],
                           render_lines(settings.template, fields)))
-    return shots, others
+    return Resolved(shots, others, left_out)
 
 
 def _photo_job(shot: Shot, scan: Scan, settings: Settings, et: ExifTool) -> PhotoJob:

@@ -121,12 +121,13 @@ def test_copies_keep_file_times(et, tmp_path, fixtures_dir):
     assert not job.dst.with_name(job.dst.name + ".part").exists()
 
 
-def test_unreadable_and_video_copied_with_reason(et, tmp_path, fixtures_dir):
+def test_videos_copied_and_documents_left_out(et, tmp_path, fixtures_dir):
     root = tree(tmp_path, fixtures_dir, {n: f"formats/{n}" for n in
                                         ("not_an_image.jpg", "document.pdf", "video.mov", "truncated.jpg")})
     batch = plan(et, tmp_path, [root])
-    assert {c.src.name: c.reason for c in batch.copies} == {
-        "not_an_image.jpg": "not an image (TXT)", "document.pdf": "not an image (PDF)", "video.mov": VIDEO,
+    assert {c.src.name: c.reason for c in batch.copies} == {"video.mov": VIDEO}
+    assert {p.name: r for p, r in batch.skipped} == {
+        "not_an_image.jpg": "not a photo or video (TXT)", "document.pdf": "not a photo or video (PDF)",
     }
     # Its header reads, so it is planned; the pipeline reports the decode failure and copies it.
     assert [j.src.name for j in batch.photos] == ["truncated.jpg"]

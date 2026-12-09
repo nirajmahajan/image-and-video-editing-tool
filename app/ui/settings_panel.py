@@ -371,8 +371,8 @@ class SettingsPanel(QFrame):
                 ("skip_already_stamped", "Skip photos stamped before", "Photos this tool stamped before are left out."),
                 ("online_places", "Look up place names online",
                  "Names places more exactly than the built-in list."),
-                ("copy_other_files", "Copy other files too",
-                 "Videos and documents in the folders are copied as they are.")):
+                ("copy_other_files", "Copy videos too",
+                 "Videos and animated images in the folders are copied as they are. Documents are left out.")):
             box = _check(text, tip)
             box.toggled.connect(lambda on, n=name: self._change(**{n: on}))
             self.flags[name] = box

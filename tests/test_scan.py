@@ -38,7 +38,7 @@ def test_given_digests_are_not_recomputed(et, tmp_path, fixtures_dir, monkeypatc
         raise AssertionError("hashed again")
 
     monkeypatch.setattr(plan_module, "content_hash", boom)
-    shots, _others = resolve_shots(scan, Settings(), overrides, et, tmp_path / "app", digests)
+    shots = resolve_shots(scan, Settings(), overrides, et, tmp_path / "app", digests).shots
     assert {s.src.name: s.place.text if s.place else None for s in shots}["a.jpg"] == "Lonavala"
 
 
