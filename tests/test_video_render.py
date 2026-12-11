@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 from app.core.exiftool import ExifTool
 from app.video.ffmpeg import ffmpeg_path
@@ -15,7 +16,7 @@ from app.video.graph import canvas_for, crop_box
 from app.video.meta import shifted
 from app.video.model import Cancelled, Clip, Codec, Crop, Item, RenderResult, TitleCard, VideoError, VideoSettings
 from app.video.probe import VideoInfo, frame_at, probe
-from app.video.render import HDR_AS_HEVC, output_size, render
+from app.video.render import DAMAGED, HDR_AS_HEVC, output_size, render
 from tests.video_fixtures import CREATION_DATE, Videos, frame, sound, streams
 
 QUICK = VideoSettings(crf=18)
@@ -215,3 +216,36 @@ def test_awkward_file_names_work(videos: Videos, tmp_path: Path) -> None:
     result = render([Clip(src, 0, 1), TitleCard("गोवा"), Clip(src, 1, 2)], folder / "out, Mom's.mp4", QUICK,
                     lambda stage, f: None, threading.Event())
     assert length(result.dst) == pytest.approx(5.0, abs=FRAME)
+
+
+def test_a_cut_short_video_is_saved_with_a_warning_and_its_metadata(videos: Videos, tmp_path: Path) -> None:
+    whole = tmp_path / "whole.mp4"
+    subprocess.run([str(ffmpeg_path()), "-v", "error", "-stream_loop", "4", "-i", str(videos.main), "-map_metadata",
+                    "0", "-c", "copy", "-movflags", "+faststart", str(whole)], check=True)
+    cut = tmp_path / "cut.mp4"
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size * 6 // 10])
+    result = save([Clip(cut)], tmp_path, VideoSettings())
+    assert length(result.dst) == pytest.approx(30, abs=0.3)
+    assert DAMAGED.format("out.mp4") in result.warnings
+    assert not [w for w in result.warnings if "couldn't be copied" in w]
+
+
+@pytest.mark.parametrize("name", ["100%f.mp4", "%d shots %03d.mp4"])
+def test_metadata_is_kept_whatever_the_video_is_called(videos: Videos, tmp_path: Path, et: ExifTool,
+                                                       name: str) -> None:
+    src = Path(shutil.copy(videos.main, tmp_path / name))
+    result = save([Clip(src)], tmp_path)
+    assert result.warnings == ()
+    assert et.read(result.dst, "Keys:CreationDate")["Keys:CreationDate"] == CREATION_DATE
+
+
+def test_a_picture_is_not_a_video(tmp_path: Path) -> None:
+    for name in ("a.jpg", "a.png", "a.mp4"):
+        Image.new("RGB", (64, 48)).save(tmp_path / name, "PNG" if name.endswith("png") else "JPEG")
+        with pytest.raises(VideoError, match="is a picture"):
+            probe(tmp_path / name)
+
+
+def test_a_title_card_with_tabs_and_line_breaks(videos: Videos, tmp_path: Path) -> None:
+    result = save([TitleCard("One\tTwo\nThree", "a\r\nb", 1.0), Clip(videos.silent, 0, 1)], tmp_path)
+    assert length(result.dst) == pytest.approx(2, abs=FRAME)

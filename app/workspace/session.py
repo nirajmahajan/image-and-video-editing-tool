@@ -92,7 +92,7 @@ def device_name(p: Probe) -> str | None:
 def date_text(d: CaptureDate) -> str:
     """The date as `typed_date` reads it back, offset included."""
     v = d.value
-    text = v.strftime("%Y-%m-%d %H:%M:%S")
+    text = f"{v.year:04}-{v:%m-%d %H:%M:%S}"
     if v.utcoffset() is not None:
         minutes = int(v.utcoffset().total_seconds() // 60)  # type: ignore[union-attr]
         text += f"{'-' if minutes < 0 else '+'}{abs(minutes) // 60:02}:{abs(minutes) % 60:02}"
@@ -270,7 +270,10 @@ class Session:
         for src in self._present(photos):
             d = self._by_src[src].date
             if d:
-                fo.photo[self._digest(src)] = date_text(shift(d, delta))
+                try:
+                    fo.photo[self._digest(src)] = date_text(shift(d, delta))
+                except OverflowError:  # past the years a date can hold: the photo keeps its date
+                    continue
         self._resolve()
 
     def add_saved_place(self, text: str) -> None:

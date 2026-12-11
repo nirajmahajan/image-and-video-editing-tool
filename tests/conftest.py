@@ -4,8 +4,10 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import threading
 import time
+import traceback
 import tracemalloc
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -193,6 +195,15 @@ def wait_until(condition: Callable[[], object], timeout: float = 20.0,
         if time.monotonic() > deadline:
             raise AssertionError("timed out waiting for the window" + (f": {describe()}" if describe else ""))
         run_events(0.01)
+
+
+@pytest.fixture(autouse=True)
+def no_hidden_errors(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Fails a test when a Qt slot raised in it: Qt prints the error and carries on."""
+    errors: list[str] = []
+    monkeypatch.setattr(sys, "excepthook", lambda *e: errors.append("".join(traceback.format_exception(*e))))
+    yield
+    assert not errors, errors[0]
 
 
 @pytest.fixture

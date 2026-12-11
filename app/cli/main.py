@@ -13,13 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from app.core.encode import GRID
-from app.core.exiftool import ExifTool
+from app.core.exiftool import ExifTool, ExifToolMissing
 from app.core.places import Overrides, content_hash, empty_overrides
 from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, FrameStyle, Mode, Resize, Settings, StampStyle
 from app.jobs.pipeline import FileResult
 from app.jobs.plan import MB, PlanError, plan_batch
 from app.jobs.report import write_report
-from app.jobs.scheduler import Progress, run_batch
+from app.jobs.scheduler import BatchStopped, Progress, run_batch
 from app.tools import app_data_dir
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
@@ -121,7 +121,7 @@ def _print_progress(p: Progress, last: list[int]) -> None:
     print(f"[{p.done}/{p.total}]{eta}", file=sys.stderr, flush=True)
 
 
-def _summary(results: Sequence[FileResult], skipped: int, total: int, report: Path, cancelled: bool) -> None:
+def _summary(results: Sequence[FileResult], skipped: int, total: int, report: Path | None, cancelled: bool) -> None:
     kinds = Counter("copied" if r.mode == "copied" and r.status == "done" else r.status for r in results)
     print(f"Processed {kinds['done']}, passed through {kinds['passed']}, copied {kinds['copied']}, "
           f"skipped {skipped}, failed {kinds['failed']}.")
@@ -137,7 +137,8 @@ def _summary(results: Sequence[FileResult], skipped: int, total: int, report: Pa
         print(f"{warned} files have notes in the report.")
     if cancelled:
         print(f"Stopped after {len(results)} of {total} files. Run the same command again to continue.")
-    print(f"Report: {report}")
+    if report:
+        print(f"Report: {report}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -164,13 +165,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Warning: the output drive has {_megabytes(batch.bytes_free)} free and this batch may need up to "
                   f"{_megabytes(batch.bytes_needed)}.", file=sys.stderr, flush=True)
         last = [-1]
-        results = run_batch(batch, settings, lambda p: _print_progress(p, last), cancel)
-    except PlanError as e:
+        results: list[FileResult] = []
+        try:
+            run_batch(batch, settings, lambda p: _print_progress(p, last), cancel, on_result=results.append)
+        except BatchStopped as e:
+            print(f"ivet: {e}", file=sys.stderr)
+    except (PlanError, ExifToolMissing) as e:
         print(f"ivet: {e}", file=sys.stderr)
         return EXIT_USAGE
     finally:
         signal.signal(signal.SIGINT, previous)
-    report = write_report(results, batch.skipped, batch.out_root)
+    try:
+        report = write_report(results, batch.skipped, batch.out_root)
+    except OSError as e:
+        print(f"ivet: the report could not be written: {e}", file=sys.stderr)
+        report = None
     _summary(results, len(batch.skipped), len(batch.photos) + len(batch.copies), report, cancel.is_set())
     return EXIT_FAILED if any(r.status == "failed" for r in results) else EXIT_OK
 

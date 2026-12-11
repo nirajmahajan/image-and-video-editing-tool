@@ -40,7 +40,8 @@ def _zone(text: str | None) -> timezone | None:
         return timezone.utc
     sign = -1 if text[0] == "-" else 1
     digits = text[1:].replace(":", "")
-    return timezone(sign * timedelta(hours=int(digits[:2]), minutes=int(digits[2:4])))
+    offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:4]))
+    return timezone(sign * offset) if offset < timedelta(hours=24) else None
 
 
 def _build(y: str, mo: str, d: str, h: str | None, mi: str | None, s: str | None,
@@ -108,7 +109,7 @@ def typed_date(text: str) -> CaptureDate:
 def exif_date_tags(d: CaptureDate) -> dict[str, str]:
     """EXIF capture tags holding `d`, so other programs (Google Photos among them) sort the photo by it."""
     v = d.value
-    text = v.strftime("%Y:%m:%d %H:%M:%S")
+    text = f"{v.year:04}:{v:%m:%d %H:%M:%S}"
     tags = {"ExifIFD:DateTimeOriginal": text, "ExifIFD:CreateDate": text,
             "ExifIFD:SubSecTimeOriginal": d.subsec or "", "ExifIFD:SubSecTimeDigitized": d.subsec or ""}
     offset = v.strftime("%z")

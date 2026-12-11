@@ -82,6 +82,16 @@ def main() -> None:
     report = selftest("updated")
     assert report["installed_version"] == SECOND, report["installed_version"]
 
+    step("started again while open, it goes to the window already there")
+    env = {**os.environ, **NATIVE_QT, "IVET_UPDATE_SOURCE": str(releases)}
+    first = subprocess.Popen([str(EXE)], env=env)
+    time.sleep(15)
+    again = subprocess.run([str(EXE)], env=env, timeout=120).returncode
+    assert again == 0 and first.poll() is None, (again, first.poll())
+    first.kill()
+    wait_for("the app to quit", lambda: not any(p.info["name"] == f"{NAME}.exe"
+                                                for p in psutil.process_iter(["name"])))
+
     step("uninstall")
     subprocess.run([str(INSTALL / "Update.exe"), "--uninstall", "--silent"], check=True, timeout=600)
     wait_for("the uninstall", lambda: not EXE.exists())

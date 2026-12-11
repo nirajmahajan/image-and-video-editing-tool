@@ -51,7 +51,9 @@ def test_ocean_gives_none(geo):
 
 def test_lookup_cached(et, tmp_path):
     cache = tmp_path / "cache.json"
-    Geolocator(et, geo_dir(), cache).lookup(48.8566, 2.3522)
+    first = Geolocator(et, geo_dir(), cache)
+    first.lookup(48.8566, 2.3522)
+    first.save()
     assert "48.857,2.352" in cache.read_text(encoding="utf-8")
     assert Geolocator(et, tmp_path / "no-database", cache).lookup(48.8566, 2.3522).city == "Paris"
 
@@ -209,3 +211,45 @@ def test_written_place_reads_back_the_same(et, tmp_path, fixtures_dir):
            *(f"-{k}={v}" for k, v in place_tags(typed).items()), str(path))
     back = file_place(probe(et, path))
     assert back is not None and (back.text, back.region, back.country) == ("Goa", None, None)
+
+
+@pytest.mark.parametrize("junk", [b"", bytes(300), b"{", b"[]", b"null", b'{"fields": 3}',
+                                  b'{"fields": {"place": {}}}'])
+def test_files_cut_short_by_a_power_failure_are_done_without(et, tmp_path, junk):
+    store, root = OverrideStore(tmp_path), tmp_path / "photos"
+    store.save(root, empty_overrides())
+    (saved,) = (tmp_path / "overrides").iterdir()
+    saved.write_bytes(junk)
+    assert store.load(root) == empty_overrides()
+    cache = tmp_path / "offline.json"
+    cache.write_bytes(junk)
+    assert Geolocator(et, geo_dir(), cache).lookup(18.5204, 73.8567).city == "Pune"
+
+
+def test_a_cache_that_cannot_be_saved_still_finds_places(et, tmp_path):
+    (tmp_path / "file").write_text("x")
+    geo = Geolocator(et, geo_dir(), tmp_path / "file" / "cache.json")
+    assert geo.lookup(18.5204, 73.8567).city == "Pune"
+    geo.save()
+
+
+def test_places_of_folders_outside_the_root_are_kept(tmp_path):
+    store, o = OverrideStore(tmp_path / "app"), empty_overrides()
+    o["place"].folder = {tmp_path / "delhi" / "day 1": "Delhi", tmp_path / "goa": "Goa"}
+    store.save(tmp_path / "delhi", o)
+    assert store.load(tmp_path / "delhi")["place"].folder == o["place"].folder
+
+
+@pytest.mark.parametrize("error", [OSError("no network"), TimeoutError(), ValueError("not JSON")])
+def test_no_network_names_places_offline(geo, tmp_path, error):
+    calls = []
+
+    def fetch(url):
+        calls.append(url)
+        raise error
+
+    online = OnlineGeocoder(tmp_path / "online.json", fetch, min_interval=0)
+    items = [photo(f"{n}.jpg", (18.5204 + n / 10, 73.8567)) for n in range(5)]
+    found = resolve_places(items, empty_overrides(), geo, online, None)
+    assert all(p is not None and p.source is PlaceSource.AUTO for p in found.values())
+    assert len(calls) == 1  # a slow network is waited for once, not once per photo

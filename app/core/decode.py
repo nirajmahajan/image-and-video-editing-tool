@@ -19,6 +19,9 @@ Image.MAX_IMAGE_PIXELS = None
 pillow_heif.register_heif_opener()
 
 PREVIEW_SHARE = 0.9
+DAMAGED = "The image is damaged or incomplete"
+UNKNOWN = "Damaged, or not an image this app can read"
+UNREADABLE = "The file could not be read"
 _ORIENTATION_TAG = 0x0112
 # LibRaw's flip codes, as dcraw maps them from TIFF Orientation.
 _FLIP_TO_ORIENTATION = {0: 1, 1: 2, 2: 4, 3: 3, 4: 5, 5: 8, 6: 6, 7: 7}
@@ -44,6 +47,14 @@ class DecodeError(Exception):
 
 
 Reader = Literal["libraw", "pillow"]
+PHOTO_TYPES = frozenset({"JPEG", "PNG", "HEIC", "HEIF", "AVIF", "WEBP", "TIFF", "BMP", "JXL", "JP2", "DNG", "CR2",
+                         "CR3", "CRW", "NEF", "NRW", "ARW", "RAF", "RW2", "ORF", "PEF", "SRW"})  # ExifTool's names
+_PHOTO_SUFFIXES = frozenset(f".{t.lower()}" for t in PHOTO_TYPES) | {".jpg", ".jpe", ".hif", ".tif"}
+
+
+def is_photo_file(p: Probe) -> bool:
+    """Whether the file is a photo by what it holds, or by its name when nothing in it can be read."""
+    return p.file_type in PHOTO_TYPES if p.file_type else p.path.suffix.lower() in _PHOTO_SUFFIXES
 
 
 def reader(path: Path) -> Reader | None:
@@ -53,7 +64,7 @@ def reader(path: Path) -> Reader | None:
     try:
         with Image.open(path):
             return "pillow"
-    except OSError:
+    except Exception:  # on damaged files the decoders raise errors of every kind
         return None
 
 
@@ -66,12 +77,23 @@ def _libraw_opens(path: Path) -> bool:
 
 
 def decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = False) -> Decoded:
+    try:
+        return _decode(p, flatten_on, always_develop)
+    except DecodeError:
+        raise
+    except MemoryError as e:
+        raise DecodeError("Not enough memory for this photo") from e
+    except Exception as e:  # on damaged files the decoders raise errors of every kind
+        raise DecodeError(DAMAGED) from e
+
+
+def _decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool) -> Decoded:
     if not _libraw_opens(p.path):
         return _decode_with_pillow(p, flatten_on)
     try:
         data = p.path.read_bytes()
     except OSError as e:
-        raise DecodeError("The file could not be read") from e
+        raise DecodeError(UNREADABLE) from e
     # LibRaw's Windows file reader does not report a truncated file; its memory reader does on every OS.
     with rawpy.imread(io.BytesIO(data)) as raw:
         return _decode_raw(p, raw, flatten_on, always_develop)
@@ -79,12 +101,15 @@ def decode(p: Probe, flatten_on: tuple[int, int, int], always_develop: bool = Fa
 
 def _decode_with_pillow(p: Probe, flatten_on: tuple[int, int, int]) -> Decoded:
     try:
+        with p.path.open("rb"):
+            pass
+    except OSError as e:
+        raise DecodeError(UNREADABLE) from e
+    try:
         im = Image.open(p.path)
     except UnidentifiedImageError:
         is_video = (p.mime or "").startswith("video/")
-        raise DecodeError("Video, not a photo" if is_video else "Not an image this app can read") from None
-    except OSError as e:
-        raise DecodeError("The file could not be read") from e
+        raise DecodeError("Video, not a photo" if is_video else UNKNOWN) from None
     with im:
         return _from_image(im, p, flatten_on, f"pillow {im.format}", orientation=None, raw_preview_used=False)
 
@@ -127,7 +152,7 @@ def _preview_orientation(preview: Image.Image, sizes: rawpy.ImageSizes) -> int:
     raw_orientation = _FLIP_TO_ORIENTATION.get(sizes.flip, 1)
     stored_turned = (preview.width > preview.height) != (sizes.width > sizes.height)
     if raw_orientation == 1 or (raw_orientation in _SIDEWAYS and stored_turned):
-        return int(preview.getexif().get(_ORIENTATION_TAG, 1))
+        return _orientation(preview)
     return raw_orientation
 
 
@@ -154,13 +179,28 @@ def small(path: Path, size: int) -> tuple[np.ndarray, bytes | None]:
                 return _shrunk(preview, size, _preview_orientation(preview, raw.sizes))
         with Image.open(path) as im:
             im.draft("RGB", (size, size))
-            return _shrunk(im, size, int(im.getexif().get(_ORIENTATION_TAG, 1)))
-    except (rawpy.LibRawError, OSError, SyntaxError, ValueError) as e:
-        raise DecodeError("Not an image this app can read") from e
+            return _shrunk(im, size, _orientation(im))
+    except Exception as e:  # on damaged files the decoders raise errors of every kind
+        raise DecodeError(UNKNOWN) from e
+
+
+def _orientation(im: Image.Image) -> int:
+    try:
+        value = im.getexif().get(_ORIENTATION_TAG, 1)
+    except Exception:  # damaged EXIF says nothing about the picture
+        return 1
+    return value if isinstance(value, int) else 1
+
+
+def _profile(im: Image.Image) -> bytes | None:
+    """The embedded colour profile; None when there is none, or it is damaged or for other pixels than these."""
+    profile = im.info.get("icc_profile")
+    mode = "CMYK" if im.mode == "CMYK" else "L" if im.mode[0] in "L1IF" and im.mode != "LAB" else "RGB"
+    return profile if profile and icc.usable(profile, mode) else None
 
 
 def _shrunk(im: Image.Image, size: int, orientation: int) -> tuple[np.ndarray, bytes | None]:
-    profile = im.info.get("icc_profile") or None
+    profile = _profile(im)
     nclx = im.info.get("nclx_profile")
     im, profile = _to_output_mode(im, profile, (255, 255, 255))
     if im.mode not in ("RGB", "L"):
@@ -174,14 +214,17 @@ def _shrunk(im: Image.Image, size: int, orientation: int) -> tuple[np.ndarray, b
 def _from_image(im: Image.Image, p: Probe, flatten_on: tuple[int, int, int], how: str,
                 orientation: int | None, raw_preview_used: bool) -> Decoded:
     if orientation is None:
-        orientation = im.getexif().get(_ORIENTATION_TAG, 1)
-    profile = im.info.get("icc_profile") or None
+        orientation = _orientation(im)
+    profile = _profile(im)
     nclx = im.info.get("nclx_profile")
     try:
         im.load()
+    except MemoryError:
+        raise
+    except Exception as e:  # on damaged files the decoders raise errors of every kind
+        raise DecodeError(DAMAGED) from e
+    try:
         im, profile = _to_output_mode(im, profile, flatten_on)
-    except (OSError, SyntaxError) as e:
-        raise DecodeError("The image is damaged or incomplete") from e
     except ValueError as e:
         raise DecodeError(f"Unsupported colour format ({im.mode})") from e
     pixels = np.asarray(im)
@@ -190,6 +233,8 @@ def _from_image(im: Image.Image, p: Probe, flatten_on: tuple[int, int, int], how
         pixels = np.clip(pixels, 0, 65535).astype(np.uint16)
     elif pixels.dtype == np.uint16 and pixels.dtype.byteorder not in ("=", "|"):
         pixels = pixels.astype(np.uint16)
+    if pixels.ndim == 2 and profile is not None and icc.is_rgb(profile):  # gray in the profile's own terms needs RGB
+        pixels = np.repeat(pixels[..., None], 3, axis=2)
     if profile is None and nclx and pixels.ndim == 3:
         profile = icc.nclx_profile(nclx["color_primaries"], nclx["transfer_characteristics"])
     if profile is None and p.interop_index == "R03" and pixels.ndim == 3:

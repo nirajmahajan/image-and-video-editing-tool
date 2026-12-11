@@ -11,6 +11,10 @@ class VideoError(Exception):
     """A problem the user can act on; its message is shown as is."""
 
 
+class DiskFull(VideoError):
+    """No video can be saved until the user makes room."""
+
+
 class Cancelled(Exception):
     """The user stopped the run."""
 

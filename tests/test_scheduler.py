@@ -1,18 +1,22 @@
+import errno
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
 import psutil
+import pytest
 from PIL import Image
 
 from app.core.fingerprint import Origin
 from app.core.probe import Probe
 from app.core.settings import Settings
-from app.jobs.pipeline import SOURCE_GONE, FileResult, process_photo
+from app.jobs.pipeline import DISK_FULL, SOURCE_GONE, FileResult, process_photo
 from app.jobs.plan import Batch, CopyJob, PhotoJob, plan_batch
-from app.jobs.scheduler import CRASHED, RAM_SHARE, admits, estimate_bytes, run_batch
+from app.jobs.scheduler import CRASHED, OUT_OF_SPACE, RAM_SHARE, BatchStopped, admits, estimate_bytes, run_batch
 from tests.test_pipeline import owner_overrides
 from tests.test_plan import PLENTY, tree
 
@@ -181,3 +185,96 @@ def test_on_result_per_file(tmp_path):
             done_before = sum(k == "result" for k, _ in events[:i + 1])
             after = next(n for k, n in events[i + 1:] if k == "progress")
             assert after >= done_before
+
+
+def fills_the_disk(job, settings, et) -> FileResult:
+    return FileResult(job.src, None, "failed", "", None, 0, None, None, None, (DISK_FULL,))
+
+
+def takes_the_folder_away(job, settings, et) -> FileResult:
+    out = job.src.parent / "out"
+    if out.exists():
+        out.rmdir()
+        out.write_text("a file where the folder was")
+    return FileResult(job.src, None, "failed", "", None, 0, None, None, None, ("FileNotFoundError",))
+
+
+@pytest.mark.parametrize("work, message", [(fills_the_disk, OUT_OF_SPACE), (takes_the_folder_away, "can be saved")])
+def test_stops_when_nothing_more_can_be_saved(tmp_path, work, message):
+    (tmp_path / "out").mkdir()
+    jobs = [photo(tmp_path, f"{i}.jpg", 2) for i in range(6)]
+    results: list[FileResult] = []
+    with pytest.raises(BatchStopped, match=message):
+        run_batch(batch_of(jobs), Settings(), lambda p: None, threading.Event(), lambda: 16 * GB, 2, work,
+                  results.append)
+    assert len(results) == 1
+
+
+def test_stops_when_a_copy_fills_the_disk(tmp_path, monkeypatch):
+    def full(src, dst, stopped):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("app.jobs.plan.copy_file", full)
+    copies = []
+    for n in range(3):
+        (tmp_path / f"{n}.mov").write_bytes(b"video")
+        copies.append(CopyJob(tmp_path / f"{n}.mov", tmp_path / "out" / f"{n}.mov", "video"))
+    results: list[FileResult] = []
+    with pytest.raises(BatchStopped, match=OUT_OF_SPACE):
+        run_batch(batch_of([photo(tmp_path, "a.jpg", 2)], copies), Settings(), lambda p: None, threading.Event(),
+                  lambda: 16 * GB, 2, sleepy, results.append)
+    assert [r.warnings for r in results] == [("video", DISK_FULL)]
+
+
+def test_a_long_copy_can_be_stopped(tmp_path):
+    with (tmp_path / "clip.mov").open("wb") as f:
+        f.truncate(40 << 20)  # 5 chunks
+    copy = CopyJob(tmp_path / "clip.mov", tmp_path / "out" / "clip.mov", "video")
+    results, snapshots = run(batch_of([photo(tmp_path, "a.jpg", 2)], [copy]), cancel_when=lambda p: p.current)
+    assert results == [] and snapshots[0].current == (copy.src,)
+    assert list((tmp_path / "out").iterdir()) == []
+    assert (tmp_path / "clip.mov").stat().st_size == 40 << 20
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no way to signal a process group")
+def test_workers_killed_while_idle_are_replaced(tmp_path):
+    jobs = [photo(tmp_path, f"{i}.jpg", 2) for i in range(6)]
+    killed = False
+
+    def kill_once(p):
+        nonlocal killed
+        if p.done == 2 and not killed:
+            killed = True
+            for child in psutil.Process().children():
+                if "spawn_main" in " ".join(child.cmdline()):
+                    child.send_signal(signal.SIGKILL)
+
+    results, _ = run(batch_of(jobs), cores=3, cancel_when=kill_once)
+    assert killed and sorted(r.src.name for r in results if r.status == "done") == [f"{i}.jpg" for i in range(6)]
+
+
+def test_workers_end_when_the_app_is_killed(tmp_path):
+    (tmp_path / "app.py").write_text(f"""
+import sys, time
+sys.path.insert(0, {str(Path(__file__).parent.parent)!r})
+from tests import test_scheduler as t
+from pathlib import Path
+
+if __name__ == "__main__":
+    def show(p):
+        if p.done == 1:
+            print("working", flush=True)
+
+    jobs = [t.photo(Path({str(tmp_path)!r}), f"{{i}}.jpg", 2) for i in range(200)]
+    t.run_batch(t.batch_of(jobs), t.Settings(), show, t.threading.Event(), lambda: 16 * t.GB, 3, t.sleepy)
+""")
+    app = subprocess.Popen([sys.executable, str(tmp_path / "app.py")], stdout=subprocess.PIPE)
+    assert app.stdout.readline().strip() == b"working"
+    family = psutil.Process(app.pid).children(recursive=True)
+    assert len(family) >= 4  # two workers and their ExifTools
+    app.kill()
+    app.wait()
+    _gone, alive = psutil.wait_procs(family, timeout=15)
+    for p in alive:
+        p.kill()
+    assert alive == []

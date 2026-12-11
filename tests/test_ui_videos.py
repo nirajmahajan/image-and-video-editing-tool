@@ -1,3 +1,4 @@
+import shutil
 import threading
 import time
 from fractions import Fraction
@@ -8,11 +9,12 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 
+from app.jobs.plan import default_out_root
 from app.ui import player
 from app.ui.player import FrameGrabber, Playback
-from app.ui.videos import VideosWorkspace, clock
+from app.ui.videos import VIDEOS_FOLDER, VideosWorkspace, clock
 from app.ui.workers import VideoWorker
-from app.video.model import Clip, Crop, RenderResult, TitleCard, VideoError, VideoSettings
+from app.video.model import Clip, Crop, DiskFull, RenderResult, TitleCard, VideoError, VideoSettings
 from app.video.probe import VideoInfo, probe
 from tests.conftest import run_events, wait_until
 
@@ -180,7 +182,7 @@ def test_run_shows_progress_then_the_result_and_never_replaces_an_earlier_video(
     assert made == [workspace.out_root / "beach (2).mp4"]
     assert (workspace.out_root / "beach.mp4").read_bytes() == b"earlier"
     assert workspace.bottom.currentIndex() == 0 and workspace.add_videos.isEnabled()
-    assert workspace.last_run.error is None and not workspace.last_run.stopped
+    assert workspace.last_run.errors == () and not workspace.last_run.stopped
 
 
 def test_a_failed_video_is_reported_with_its_name(workspace, tmp_path):
@@ -192,7 +194,57 @@ def test_a_failed_video_is_reported_with_its_name(workspace, tmp_path):
     workspace.add_videos_from([tmp_path / "beach.mp4"])
     workspace.start_run()
     wait_until(lambda: workspace.last_run is not None)
-    assert workspace.last_run.error == "beach.mp4: the file ends early" and workspace.last_run.results == ()
+    assert workspace.last_run.errors == ("beach.mp4: the file ends early",) and workspace.last_run.results == ()
+
+
+def test_one_failed_video_does_not_stop_the_others(workspace, tmp_path):
+    def render(items, dst, settings, progress, cancel):
+        if items[0].src.name == "beach.mp4":
+            raise VideoError("the file ends early")
+        return RenderResult(dst, 20, None, 10, 5, 6.0, ())
+
+    workspace.worker = VideoWorker(render)
+    workspace.worker.finished.connect(workspace._show_finished)
+    workspace.add_videos_from([tmp_path / "beach.mp4", tmp_path / "phone.mov"])
+    workspace.save_as.group.button(1).click()
+    workspace.start_run()
+    wait_until(lambda: workspace.last_run is not None)
+    assert workspace.last_run.errors == ("beach.mp4: the file ends early",)
+    assert [r.dst.name for r in workspace.last_run.results] == ["phone.mp4"]
+
+
+def test_an_unplugged_drive_stops_the_run(workspace, tmp_path):
+    made = []
+
+    def render(items, dst, settings, progress, cancel):
+        made.append(dst)
+        shutil.rmtree(workspace.out_root)
+        workspace.out_root.write_text("no longer a folder")
+        raise VideoError("input/output error")
+
+    workspace.worker = VideoWorker(render)
+    workspace.worker.finished.connect(workspace._show_finished)
+    workspace.add_videos_from([tmp_path / "beach.mp4", tmp_path / "phone.mov"])
+    workspace.save_as.group.button(1).click()
+    workspace.start_run()
+    wait_until(lambda: workspace.last_run is not None)
+    assert len(made) == 1 and workspace.last_run.errors[0].startswith("Nothing can be saved in ")
+
+
+def test_a_full_disk_stops_the_run(workspace, tmp_path):
+    made = []
+
+    def render(items, dst, settings, progress, cancel):
+        made.append(dst)
+        raise DiskFull("The disk is full.")
+
+    workspace.worker = VideoWorker(render)
+    workspace.worker.finished.connect(workspace._show_finished)
+    workspace.add_videos_from([tmp_path / "beach.mp4", tmp_path / "phone.mov"])
+    workspace.save_as.group.button(1).click()
+    workspace.start_run()
+    wait_until(lambda: workspace.last_run is not None)
+    assert len(made) == 1 and workspace.last_run.errors == ("The disk is full.",)
 
 
 def test_start_waits_while_photos_are_processed(workspace, tmp_path):
@@ -364,7 +416,7 @@ def test_start_makes_the_joined_video_with_the_real_engine(qapp, videos, tmp_pat
         ws.start_run()
         wait_until(lambda: ws.last_run is not None, timeout=120)
         run = ws.last_run
-        assert run.error is None and len(run.results) == 1
+        assert run.errors == () and len(run.results) == 1
         made = probe(run.results[0].dst)
         assert run.results[0].dst.name == "main and 1 more.mp4"
         # 2 s of the landscape clip against 6 s of the portrait one: the frame is portrait
@@ -372,3 +424,39 @@ def test_start_makes_the_joined_video_with_the_real_engine(qapp, videos, tmp_pat
     finally:
         ws.worker.wait()
         ws.shutdown()
+
+
+def test_videos_on_a_memory_card_are_saved_in_the_home_folder(workspace, tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr("app.jobs.plan.unwritable", lambda out: None if out.is_relative_to(tmp_path) else "denied")
+    workspace.add_videos_from([tmp_path / "beach.mp4"])
+    assert workspace.out_root.parent == tmp_path / "home" / VIDEOS_FOLDER
+
+
+def test_videos_at_the_top_of_a_drive_are_saved_in_the_home_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    assert default_out_root(Path(tmp_path.anchor), VIDEOS_FOLDER, "Videos") == tmp_path / VIDEOS_FOLDER / (
+        "Videos (processed)")
+
+
+def test_a_folder_nothing_can_be_saved_in_says_so(workspace, tmp_path):
+    workspace.add_videos_from([tmp_path / "beach.mp4"])
+    (tmp_path / "file").write_text("x")
+    workspace.out_root = tmp_path / "file" / "out"
+    workspace.start_run()
+    assert not workspace.worker.running
+    assert workspace.status.text().startswith("Nothing can be saved in ")
+
+
+def test_hidden_files_in_a_folder_of_videos_are_left_out(workspace, tmp_path):
+    (tmp_path / "._beach.mp4").write_bytes(b"x")
+    assert workspace.add_videos_from([tmp_path]) == ["broken.mp4 is not a video this app can read."]
+
+
+def test_many_unreadable_videos_are_counted(workspace, tmp_path, monkeypatch):
+    monkeypatch.setattr(workspace, "probe", lambda p: fake_probe(tmp_path / "broken.mp4"))
+    workspace.add_videos_from([tmp_path / f"{i}.mp4" for i in range(40)])
+    for i in range(40):
+        (tmp_path / f"{i}.mp4").write_bytes(b"x")
+    workspace.add_videos_from([tmp_path / f"{i}.mp4" for i in range(40)])
+    assert workspace.status.text() == "broken.mp4 is not a video this app can read. " * 2 + "And 38 more like it."

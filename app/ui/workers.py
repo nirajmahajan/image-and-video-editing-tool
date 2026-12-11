@@ -16,15 +16,16 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QImage
 
 from app.core.decode import DecodeError
+from app.core.exiftool import ExifToolMissing
 from app.core.settings import Settings
 from app.core.thumbs import ThumbCache, thumbnail
 from app.jobs.pipeline import FileResult
-from app.jobs.plan import Batch, PlanError
+from app.jobs.plan import Batch, PlanError, unwritable
 from app.jobs.report import write_report
-from app.jobs.scheduler import run_batch
+from app.jobs.scheduler import BatchStopped, run_batch
 from app.ui.theme import to_qimage
 from app.video.model import Cancelled as VideoCancelled
-from app.video.model import Item, RenderResult, VideoError, VideoSettings
+from app.video.model import DiskFull, Item, RenderResult, VideoError, VideoSettings
 from app.workspace.preview import Previewer
 from app.workspace.run import RunSummary
 from app.workspace.session import Session
@@ -95,7 +96,7 @@ class SessionWorker(QObject):
             change(self._session)
         except Cancelled:
             pass
-        except PlanError as e:
+        except (PlanError, ExifToolMissing) as e:
             self.failed.emit(str(e))
         except Exception as e:
             log.exception("Session change failed")
@@ -110,7 +111,7 @@ class SessionWorker(QObject):
         if last and self._session is not None and not self._closing.is_set():
             try:
                 self._session.save()  # what the user set outlasts a crash or a power cut
-            except OSError:
+            except Exception:  # what is on screen still has to follow the change
                 log.exception("Saving the session failed")
             try:
                 self.snapshot.emit(self._session.snapshot(), self._ran)
@@ -277,13 +278,15 @@ class BatchWorker(QObject):
 
         try:
             run_batch(batch, settings, self.progress.emit, self._cancel, cores=self._cores, on_result=finished_one)
+        except BatchStopped as e:
+            error = str(e)
         except Exception as e:
             log.exception("Batch failed")
             error = f"Something went wrong: {e}"
         report = None
         try:
             report = write_report(results, batch.skipped, batch.out_root)
-        except OSError:
+        except Exception:
             log.exception("Report failed")
         self.running = False
         self.finished.emit(RunSummary(tuple(results), len(batch.photos) + len(batch.copies), batch.out_root, report,
@@ -298,7 +301,7 @@ class VideoRun:
     out_root: Path
     elapsed: float
     stopped: bool
-    error: str | None
+    errors: tuple[str, ...]  # why each video that couldn't be made wasn't
 
 
 VideoJob = tuple[Sequence[Item], Path]  # what goes into one output, and where it is saved
@@ -338,7 +341,7 @@ class VideoWorker(QObject):
         from app.video.render import render
 
         make = self._render or render
-        started, results, error = time.monotonic(), [], None
+        started, results, errors = time.monotonic(), [], []
         for i, (items, dst) in enumerate(jobs):
             def progress(stage: str, fraction: float, i: int = i) -> None:
                 self.progress.emit(stage, (i + min(1.0, max(0.0, fraction))) / len(jobs), i, len(jobs))
@@ -347,13 +350,17 @@ class VideoWorker(QObject):
                 results.append(make(items, dst, settings, progress, self._cancel))
             except VideoCancelled:
                 break
-            except VideoError as e:
-                error = f"{dst.name}: {e}"
+            except DiskFull as e:
+                errors.append(str(e))
                 break
+            except VideoError as e:
+                if reason := unwritable(out_root):  # its drive was unplugged
+                    errors.append(reason)
+                    break
+                errors.append(f"{dst.name}: {e}")
             except Exception as e:
                 log.exception("Making %s failed", dst.name)
-                error = f"{dst.name}: something went wrong: {e}"
-                break
+                errors.append(f"{dst.name}: something went wrong: {e}")
         self.running = False
         self.finished.emit(VideoRun(tuple(results), out_root, time.monotonic() - started, self._cancel.is_set(),
-                                    error))
+                                    tuple(errors)))

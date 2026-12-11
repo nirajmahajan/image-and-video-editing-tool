@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,18 +12,19 @@ from app import __version__
 from app.core.dates import exif_date_tags
 from app.core.decode import DecodeError, decode
 from app.core.encode import encode, thumbnail_jpeg
-from app.core.exiftool import ExifTool, ExifToolError
+from app.core.exiftool import ExifTool, ExifToolError, ExifToolStopped
 from app.core.files import copy_file, file_size, file_times, part_path, publish, set_file_times
 from app.core.fingerprint import Fingerprint, Origin, image_hash, old_tool_frame
 from app.core.layout import compose, resize
 from app.core.metadata import update_kept, write_metadata
 from app.core.places import PlaceSource, place_tags
 from app.core.settings import FrameStyle, Mode, Settings, settings_hash
-from app.jobs.plan import ALREADY_STAMPED, MB, PhotoJob, keepable, keeps_bytes, pixel_steps
+from app.jobs.plan import ALREADY_STAMPED, MB, PhotoJob, free_space, keepable, keeps_bytes, pixel_steps
 
 Status = Literal["done", "passed", "skipped", "failed"]
 KEPT = "original kept"  # the mode reported when the output is the source file itself
 GUARD_SAVING = 0.10  # Auto keeps an untouched JPEG unless re-encoding saves at least this share
+_ROOM_FOR_EXIFTOOL = 32 * MB
 RAW_PREVIEW_USED = "raw preview used: the raw data could not be read"
 STAMPED_BEFORE = {
     Origin.OURS_OTHER: "already stamped by this app: not stamped or framed again",
@@ -31,7 +33,9 @@ STAMPED_BEFORE = {
 }
 GAIN_MAP_DROPPED = "HDR gain map dropped: the pixels changed"
 BELOW_PASS_MARK = "below the pass mark even at the finest quality step"
+UNDATED = "file dates left unchanged: the capture date is out of range"
 SOURCE_GONE = "the file is no longer there"
+DISK_FULL = "the disk is full"
 
 
 @dataclass(frozen=True)
@@ -64,20 +68,35 @@ def process_photo(job: PhotoJob, settings: Settings, et: ExifTool) -> FileResult
         warnings.append(SOURCE_GONE)
         return result("failed", "")
     part = part_path(job.dst)
+    exiftool_part = part.with_name(f"{part.name}_exiftool_tmp")  # ExifTool refuses to start when one is left over
     try:
+        exiftool_part.unlink(missing_ok=True)
         if job.origin is Origin.OURS_SAME:
             copy_file(job.src, job.dst)
             return result("passed", KEPT)
-        outcome = _process(job, settings, et, part, warnings)
+        try:
+            outcome = _process(job, settings, et, part, warnings)
+        except ExifToolStopped:
+            warnings.clear()
+            exiftool_part.unlink(missing_ok=True)
+            outcome = _process(job, settings, et, part, warnings)
         return result("done", *outcome)
     except DecodeError as e:
         warnings.append(e.reason)
         return result("failed", "", dst=_copy_unreadable(job, settings, warnings))
     except Exception as e:  # one photo's failure is reported, and the batch goes on
-        warnings.append(f"{type(e).__name__}: {e}")
+        warnings.append(DISK_FULL if is_disk_full(e, job.dst) else f"{type(e).__name__}: {e}")
         return result("failed", "")
     finally:
-        part.unlink(missing_ok=True)
+        for leftover in (part, exiftool_part):
+            leftover.unlink(missing_ok=True)
+
+
+def is_disk_full(e: Exception, dst: Path) -> bool:
+    """Whether a file could not be written for want of space; ExifTool does not say, so the disk is asked."""
+    if isinstance(e, OSError):
+        return e.errno in (errno.ENOSPC, errno.EDQUOT)
+    return isinstance(e, ExifToolError) and free_space(dst) < _ROOM_FOR_EXIFTOOL
 
 
 def _process(job: PhotoJob, settings: Settings, et: ExifTool, part: Path,
@@ -153,7 +172,7 @@ def _keep_source(job: PhotoJob, settings: Settings, et: ExifTool, part: Path, wa
             raise  # never publish a file that still carries the GPS the user asked to remove
         warnings.append(f"metadata not added: {e}")
     if not _date_file(job, part, warnings):
-        set_file_times(part, *file_times(job.src))
+        _set_times(part, *file_times(job.src), warnings)
     publish(part, job.dst)
 
 
@@ -174,19 +193,34 @@ def _date_file(job: PhotoJob, path: Path, warnings: list[str]) -> bool:
     try:
         ns = round(job.date.value.timestamp() * 1e9)
     except (OverflowError, OSError, ValueError):  # dates the platform's clock functions cannot express
-        warnings.append("file dates left unchanged: the capture date is out of range")
+        warnings.append(UNDATED)
         return False
-    set_file_times(path, ns, ns)
+    _set_times(path, ns, ns, warnings)
     return True
 
 
+def _set_times(path: Path, created_ns: int, modified_ns: int, warnings: list[str]) -> None:
+    try:
+        set_file_times(path, created_ns, modified_ns)
+    except (OverflowError, OSError, ValueError):  # dates the disk cannot hold: memory cards start at 1980
+        warnings.append(UNDATED)
+
+
 def _copy_unreadable(job: PhotoJob, settings: Settings, warnings: list[str]) -> Path | None:
-    """A photo that cannot be decoded is copied unchanged under its own name, so the output folder is complete."""
-    dst = job.dst.with_name(job.src.name)
+    """A photo that cannot be decoded is copied unchanged, so the output folder is complete. It keeps the name planned
+    for it, with its own suffix: its own name may be the one planned for another photo."""
+    dst = job.dst.with_name(job.dst.stem + job.src.suffix)
     if not settings.copy_other_files:
+        return None
+    if settings.remove_gps:
+        warnings.append("not copied: a GPS position in it could not be removed")
         return None
     if dst.exists():
         warnings.append(f"not copied: {dst.name} already exists in the output folder")
         return None
-    copy_file(job.src, dst)
+    try:
+        copy_file(job.src, dst)
+    except OSError as e:
+        warnings.append(f"not copied: {e.strerror or e}")
+        return None
     return dst

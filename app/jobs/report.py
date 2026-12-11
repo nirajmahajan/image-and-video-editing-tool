@@ -24,7 +24,7 @@ def write_report(results: Sequence[FileResult], skipped: Sequence[tuple[Path, st
     path = next(p for n in itertools.count(1)
                 if not (p := out_root / ("report.csv" if n == 1 else f"report ({n}).csv")).exists())
     # The byte-order mark makes Excel on Windows read the file as UTF-8, so non-Latin names survive.
-    with path.open("w", encoding="utf-8-sig", newline="") as f:
+    with path.open("w", encoding="utf-8-sig", errors="backslashreplace", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(COLUMNS)
         writer.writerows(sorted(rows, key=lambda row: row[0]))

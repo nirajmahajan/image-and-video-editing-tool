@@ -142,6 +142,26 @@ def nclx_profile(color_primaries: int, transfer_characteristics: int) -> bytes |
     return rgb_profile(f"{primaries_name}, {curve_name} transfer (built in)", primaries, curve)
 
 
+def is_rgb(icc: bytes) -> bool:
+    return icc[16:20] == b"RGB "
+
+
+@cache
+def usable(icc: bytes, mode: str) -> bool:
+    """Whether the profile can be read and is for pixels of `mode` (RGB, L or CMYK); a damaged one says nothing."""
+    if mode == "L" and is_rgb(icc):
+        mode = "RGB"
+    if icc[16:20] != {"RGB": b"RGB ", "L": b"GRAY", "CMYK": b"CMYK"}[mode]:
+        return False
+    try:
+        profile, srgb = (ImageCms.ImageCmsProfile(io.BytesIO(data)) for data in (icc, SRGB_ICC))
+        ImageCms.buildTransform(profile, srgb, mode, "RGB")
+        ImageCms.buildTransform(srgb, profile, "RGB", mode)
+    except (OSError, ImageCms.PyCMSError):
+        return False
+    return True
+
+
 @cache
 def to_srgb(icc: bytes) -> ImageCms.ImageCmsTransform:
     src = ImageCms.ImageCmsProfile(io.BytesIO(icc))

@@ -57,8 +57,7 @@ class Probe:
 
     @classmethod
     def from_tags(cls, path: Path, t: Mapping[str, Any]) -> Probe:
-        size = str(t.get("Composite:ImageSize", "")).replace("x", " ").split()
-        width, height = (int(float(size[0])), int(float(size[1]))) if len(size) == 2 else (None, None)
+        width, height = _size(t.get("Composite:ImageSize"))
         lat, lon = _number(t.get("Composite:GPSLatitude")), _number(t.get("Composite:GPSLongitude"))
         semantics = [item.get("Semantic") for item in container_items(t)]
         aux_mpf = [v for k, v in t.items() if k.startswith("MPImage") and k.endswith(":MPImageType")
@@ -74,7 +73,7 @@ class Probe:
             animated=(_number(t.get("GIF:FrameCount")) or 1) > 1
             or (_number(t.get("PNG:AnimationFrames")) or 1) > 1
             or "RIFF:Duration" in t,
-            gps=(lat, lon) if lat is not None and lon is not None else None,
+            gps=(lat, lon) if lat is not None and lon is not None and abs(lat) <= 90 and abs(lon) <= 180 else None,
             has_icc="ICC_Profile:ProfileDescription" in t or "ICC-header:ProfileClass" in t,
             interop_index=t.get("InteropIFD:InteropIndex"),
             motion_video="MotionPhoto" in semantics or t.get("XMP-GCamera:MicroVideo") == 1,
@@ -88,6 +87,11 @@ def _as_list(value: Any) -> list[Any]:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+def _size(value: Any) -> tuple[int | None, int | None]:
+    parts = str(value).replace("x", " ").split()
+    return (int(parts[0]), int(parts[1])) if len(parts) == 2 and all(p.isdecimal() for p in parts) else (None, None)
 
 
 def _number(value: Any) -> float | None:

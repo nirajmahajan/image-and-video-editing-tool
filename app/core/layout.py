@@ -52,7 +52,8 @@ def stamp_fields(p: Probe, date: CaptureDate | None, place: Place | None, owner:
 
 
 def _text(value: object) -> str | None:
-    text = str(value).strip() if value is not None else ""
+    """On one line: a place or caption written into a file by another program can hold line breaks."""
+    text = " ".join(str(value).split()) if value is not None else ""
     return text or None
 
 
@@ -266,7 +267,7 @@ def _gray_to_rgb(pixels: np.ndarray, icc: bytes | None) -> tuple[np.ndarray, byt
         dst = ImageCms.ImageCmsProfile(io.BytesIO(icc_profiles.SRGB_ICC))
         rgb = ImageCms.profileToProfile(Image.fromarray(pixels), src, dst, outputMode="RGB")
         return np.asarray(rgb), icc_profiles.SRGB_ICC
-    keep = icc if icc is not None and icc[16:20] == b"RGB " else None
+    keep = icc if icc is not None and icc_profiles.is_rgb(icc) else None
     return np.repeat(pixels[..., None], 3, axis=2), keep
 
 

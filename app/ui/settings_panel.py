@@ -209,7 +209,7 @@ class SettingsPanel(QFrame):
     Changes go out as signals; the panel shows what the next snapshot says, so it never drifts from the session.
     """
 
-    settings_changed = Signal(dict)  # Settings field -> new value
+    settings_changed = Signal(object)  # {Settings field: new value}; Qt would turn a dict's enums into text
     owner_changed = Signal(str)
     session_place_changed = Signal(object)  # str, or None for Auto
     place_wanted = Signal(object)  # Path of the previewed photo

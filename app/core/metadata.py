@@ -5,13 +5,15 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
 
-from app.core.exiftool import ExifTool, ExifToolError
+from app.core.exiftool import ExifTool, ExifToolError, tag_source
 from app.core.probe import container_items
 from app.tools import exiftool_tag_rules
 
@@ -94,6 +96,16 @@ def write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int],
 
     `dst` is the freshly encoded JPEG; it is rewritten in place. `extra` maps `Group:Tag` to a value to write.
     """
+    with ExitStack() as stack:
+        src, processed_twin, sidecar = (p and stack.enter_context(tag_source(p))
+                                        for p in (src, processed_twin, sidecar))
+        scratch = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ivet-", ignore_cleanup_errors=True)))
+        return _write(et, src, dst, scratch, size=size, thumbnail=thumbnail, sidecar=sidecar,
+                      processed_twin=processed_twin, extra=extra, remove_gps=remove_gps)
+
+
+def _write(et: ExifTool, src: Path, dst: Path, scratch: Path, *, size: tuple[int, int], thumbnail: bytes,
+           sidecar: Path | None, processed_twin: Path | None, extra: Mapping[str, str], remove_gps: bool) -> Written:
     sources = [src, *([processed_twin] if processed_twin else [])]
     before = [read_all(et, p) for p in sources]
     sidecar_tags = read_all(et, sidecar) if sidecar else {}
@@ -113,8 +125,7 @@ def write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int],
         # The whole packet first: it keeps namespaces ExifTool cannot copy tag by tag. Tag edits need a second pass.
         # A packet over 64 KB cannot go in one segment; the tag copy below splits it into extended XMP instead.
         try:
-            et.run("-overwrite_original", "-tagsFromFile", str(xmp_source), "-XMP", str(dst))
-            warnings += et.last_minor_warnings
+            warnings += et.edit("-overwrite_original", "-tagsFromFile", str(xmp_source), "-XMP", str(dst))
         except ExifToolError as e:
             if "too large" not in str(e):
                 raise
@@ -136,23 +147,29 @@ def write_metadata(et: ExifTool, src: Path, dst: Path, *, size: tuple[int, int],
     if trailer:
         args += _directory_args(trailer.directory, kept)
 
-    thumb = dst.with_name(dst.name + ".thumb.jpg")
+    thumb = scratch / "thumbnail.jpg"
     thumb.write_bytes(thumbnail)
+    args += [f"-ThumbnailImage<={thumb}", str(dst)]
     try:
-        et.run(*args, f"-ThumbnailImage<={thumb}", str(dst))
-        warnings += et.last_minor_warnings
-    finally:
-        thumb.unlink(missing_ok=True)
+        warnings += et.edit(*args)
+    except ExifToolError as e:
+        if not xmp_source or "XMP format error" not in str(e):
+            raise
+        et.edit("-overwrite_original", "-XMP:all=", str(dst))  # the packet is damaged: take what can be read of it
+        warnings += et.edit(*args)
     thumbnail_kept = _exif_segments(dst.read_bytes()) == 1
     if not thumbnail_kept:  # EXIF stays in one segment wherever it fits
-        et.run("-overwrite_original", "-ThumbnailImage=", str(dst))
+        et.edit("-overwrite_original", "-ThumbnailImage=", str(dst))
 
     if kept:
         with dst.open("ab") as f:
             f.write(trailer.primary_padding + b"".join(it.data for it in kept))
 
     expected = {k: v for k, v in merged.items() if not _intended(k, extra, remove_gps, trailer is not None)}
-    losses = unexpected_losses(expected, read_all(et, dst), tag_rules())
+    after = read_all(et, dst)
+    if remove_gps and any(_is_gps(k) for k in after):
+        raise ExifToolError("The GPS position could not be removed")
+    losses = unexpected_losses(expected, after, tag_rules())
     return Written(list(dict.fromkeys(warnings)), thumbnail_kept, losses)
 
 
@@ -162,20 +179,22 @@ def update_kept(et: ExifTool, path: Path, *, sidecar: Path | None, extra: Mappin
     if not (sidecar or extra or remove_gps):
         return []
     args = ["-overwrite_original", "-n", "-charset", "iptc=UTF8"]
-    if sidecar:
-        args += ["-tagsFromFile", str(sidecar), "-XMP:all"]
-    if any(k.startswith("IPTC:") for k in extra):
-        args.append("-IPTC:CodedCharacterSet=UTF8")
-    args += [f"-{tag}={value}" for tag, value in extra.items()]
-    if remove_gps:
-        args += ["-GPS:all=", "-XMP-exif:GPS*="]
-    et.run(*args, str(path))
-    return et.last_minor_warnings
+    with ExitStack() as stack:
+        if sidecar:
+            args += ["-tagsFromFile", str(stack.enter_context(tag_source(sidecar))), "-XMP:all"]
+        if any(k.startswith("IPTC:") for k in extra):
+            args.append("-IPTC:CodedCharacterSet=UTF8")
+        args += [f"-{tag}={value}" for tag, value in extra.items()]
+        if remove_gps:
+            args += ["-GPS:all=", "-XMP-exif:GPS*="]
+            et.run(*args, str(path))  # a warning about the GPS fields fails: they must be known to be gone
+            return et.last_minor_warnings
+        return et.edit(*args, str(path))
 
 
 def read_all(et: ExifTool, path: Path) -> dict[str, Any]:
     """Every tag as `Family0:Family1:Tag`; a tag found twice in one group keeps all its values in a tuple."""
-    out = et.run(*VERIFY_READ, str(Path(path).absolute()))
+    out = et.query(*VERIFY_READ, str(Path(path).absolute()))
     if not out.strip():
         return {}
     tags = json.loads(out, object_pairs_hook=_keep_duplicates)[0]
@@ -258,8 +277,13 @@ def _intended(key: str, extra: Mapping[str, str], remove_gps: bool, container: b
         or any(tag in tags for tags in SIZE_TAGS.values())
         or group == "XMP-hdrgm"
         or (container and group == "XMP-GContainer")
-        or (remove_gps and (group == "GPS" or (family == "XMP" and bool(_GPS_NAME.match(name)))))
+        or (remove_gps and _is_gps(key))
     )
+
+
+def _is_gps(key: str) -> bool:
+    family, group, name = _split_key(key)
+    return group == "GPS" or (family == "XMP" and bool(_GPS_NAME.match(name)))
 
 
 def _trailer(et: ExifTool, path: Path) -> _Trailer | None:

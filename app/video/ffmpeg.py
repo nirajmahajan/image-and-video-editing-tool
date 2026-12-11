@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
 import sys
@@ -13,12 +14,13 @@ from typing import IO
 import psutil
 
 from app.tools import ffmpeg_dir
-from app.video.model import Cancelled, VideoError
+from app.video.model import Cancelled, DiskFull, VideoError
 
 _WINDOWS = sys.platform == "win32"
 # Windows: no console window flashes up, and the encoder yields to whatever the user is doing.
 _CREATION_FLAGS = subprocess.CREATE_NO_WINDOW | psutil.BELOW_NORMAL_PRIORITY_CLASS if _WINDOWS else 0
 _POLL_S = 0.1
+_log = logging.getLogger(__name__)
 
 
 def _tool(name: str) -> Path:
@@ -56,8 +58,13 @@ def _drain(stream: IO[bytes], sink: list[bytes]) -> None:
 
 
 def _failure(tool: str, log: str) -> VideoError:
-    lines = [line.strip() for line in log.splitlines() if line.strip()]
-    return VideoError(f"{tool} could not finish: {' / '.join(lines[-3:]) or 'it stopped without saying why'}")
+    if "No space left on device" in log:
+        return DiskFull("The disk is full. Make some room, then start again.")
+    lines = [line.strip() for line in log.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("Last message repeated")]
+    _log.warning("%s failed:\n%s", tool, "\n".join(lines[-50:]))
+    return VideoError("It couldn't be made. A video in it is damaged, or of a kind this app can't read. "
+                      f"({tool}: {lines[-1] if lines else 'stopped without saying why'})")
 
 
 def capture(tool: Path, args: Sequence[str]) -> bytes:

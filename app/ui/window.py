@@ -149,6 +149,16 @@ class MainWindow(QWidget):
             assert self.videos is not None
             self.videos.add_videos_from(videos)
 
+    def come_forward(self, paths: Sequence[Path]) -> None:
+        """The app was started again while open: this window comes to the front, with what it was started with."""
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        busy = self.planning or self.batches.running or (self.videos is not None and self.videos.worker.running)
+        if not busy:
+            self.open_paths(paths)
+
     def show_workspace(self, index: int) -> None:
         """0 is Photos, 1 is Videos."""
         if index == 1 and self.videos is None:
@@ -226,7 +236,8 @@ class MainWindow(QWidget):
 
     # ------------------------------------------------------------------ the user's requests
     def add_inputs(self, paths: Sequence[Path]) -> None:
-        new = [p for p in dict.fromkeys(Path(p).resolve() for p in paths) if p not in self.inputs]
+        have = set(self.inputs)
+        new = [p for p in dict.fromkeys(Path(p).resolve() for p in paths) if p not in have]
         if new:
             self.inputs += new
             self._scan()

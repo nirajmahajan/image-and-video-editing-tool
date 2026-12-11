@@ -6,6 +6,7 @@ import pytest
 
 from app.jobs.pipeline import RAW_PREVIEW_USED
 from app.ui.dialogs import DoneDialog
+from app.ui.settings_panel import QUALITIES
 from app.workspace.prefs import PREFS_FILE
 from app.workspace.session import Session
 from tests.conftest import settled, wait_until
@@ -53,6 +54,21 @@ def loaded(window, root):
 def finished(window, answers) -> tuple:
     wait_until(lambda: answers.done, RUN_TIMEOUT)
     return answers.done[0]
+
+
+@pytest.mark.parametrize("index", range(len(QUALITIES)))
+def test_every_quality_in_the_menu_works(window, tmp_path, fixtures_dir, monkeypatch, index):
+    root = tree(tmp_path, fixtures_dir, {"a.jpg": "metadata/gps_city.jpg"})
+    answers = Answers(loaded(window, root), monkeypatch)
+    name, mode = QUALITIES[index]
+    for i in (1, index):  # Auto is already chosen
+        window.settings.quality.setCurrentIndex(i)
+        window.settings.quality.activated.emit(i)
+        wait_until(lambda: window.snap.settings.mode is QUALITIES[i][1])
+    assert window.settings.quality.currentText() == name
+    window.start.click()
+    summary, _look = finished(window, answers)
+    assert [(r.status, r.mode) for r in summary.results] == [("done", mode.value)]
 
 
 def test_run_end_to_end_from_window(window, root, monkeypatch):

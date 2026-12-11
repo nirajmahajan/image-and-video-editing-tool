@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from app.core.exiftool import ExifTool, ExifToolError
+from app.core.exiftool import ExifTool, ExifToolError, tag_source
 
 COPIED = ("Keys:all", "ItemList:all", "UserData:all", "XMP:all", "QuickTime:CreateDate", "QuickTime:ModifyDate")
 NOT_COPIED = ("ItemList:Encoder", "UserData:Encoder")  # the program that wrote the file, which is now ffmpeg
@@ -23,7 +23,7 @@ def shifted(value: str, seconds: float) -> str | None:
         return None
     try:
         when = datetime(*(int(m[i]) for i in range(1, 7))) + timedelta(seconds=float(m[7] or 0) + seconds)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     digits = len(m[7]) - 1 if m[7] else 0
     if not digits:
@@ -44,14 +44,15 @@ def copy_metadata(src: Path, dst: Path, trim_start: float) -> list[str]:
 def _copy(et: ExifTool, src: Path, dst: Path, trim_start: float) -> list[str]:
     before = {k: v for k, v in et.read(src, *COPIED).items()
               if ":" in k and not k.startswith("ExifTool:") and k not in NOT_COPIED}
-    et.run("-overwrite_original", "-tagsFromFile", str(src), *(f"-{t}" for t in COPIED),
-           *(f"--{t}" for t in NOT_COPIED), str(dst))
+    with tag_source(src) as named:
+        et.edit("-overwrite_original", "-tagsFromFile", str(named), *(f"-{t}" for t in COPIED),
+                *(f"--{t}" for t in NOT_COPIED), str(dst))
     if trim_start > 0:
         dates = []
         for key, value in before.items():
             if (new := shifted(str(value), trim_start)) is not None:
                 dates += [f"-{t}={new}" for t in (key, *HEADER_DATES.get(key, ()))]
         if dates:
-            et.run("-overwrite_original", *dates, str(dst))
+            et.edit("-overwrite_original", *dates, str(dst))
     after = et.read(dst, *COPIED)
     return [f"{key} of {src.name} couldn't be kept in the saved video." for key in before if key not in after]

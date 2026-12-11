@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
@@ -15,6 +16,7 @@ from app.video.model import VideoError
 HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67"})
 STANDARD_RATES = tuple(Fraction(r) for r in ("24000/1001", "24", "25", "30000/1001", "30", "48", "50",
                                              "60000/1001", "60", "120", "240"))
+PICTURE = re.compile(r"image2|\w+_pipe")  # ffprobe's names for a file that holds one picture
 _SNAP = Fraction(1, 100)  # phone clips with a variable rate average close to a standard one
 _LAST_FRAME_WINDOW_S = 0.5
 
@@ -52,6 +54,8 @@ def _probe(path: Path, _mtime_ns: int, size: int) -> VideoInfo:
         data = json.loads(out)
     except (VideoError, ValueError) as e:
         raise VideoError(f"{path.name} is not a video this app can read.") from e
+    if PICTURE.fullmatch(data.get("format", {}).get("format_name", "")):
+        raise VideoError(f"{path.name} is a picture, not a video. Open it in Photos.")
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"
                   and not s.get("disposition", {}).get("attached_pic")), None)

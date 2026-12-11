@@ -146,3 +146,31 @@ def test_inputs_added_later_keep_this_sessions_overrides(et, tmp_path, root, fix
     s.set_value("place", "photos", "Goa", photos=[root / "trip" / "sea.jpg"])
     s.set_inputs([root / "trip", root / "home"])
     assert places(s)["sea.jpg"] == ("Goa", PHOTO)
+
+
+def test_removing_a_folder_whose_place_was_set(et, tmp_path, root):
+    s = Session(et, tmp_path / "app", Prefs())
+    trip, home = root / "trip", root / "home"
+    s.set_inputs([trip, home])
+    s.set_value("place", "folder", "Goa", folder=trip)
+    s.set_inputs([home])
+    s.save()
+    assert places(s) == {"plain.png": None}
+    s.set_inputs([home, trip])
+    assert places(s)["sea.jpg"] == ("Goa", FOLDER)
+
+
+def test_shifting_a_date_past_the_calendar_leaves_it(et, tmp_path, root):
+    et.run("-overwrite_original", "-ExifIFD:DateTimeOriginal=9999:12:31 23:00:00", str(root / "trip" / "sea.jpg"))
+    s = session(et, tmp_path, root)
+    photos = [p.src for p in s.snapshot().photos]
+    s.shift_dates(photos, timedelta(days=2))
+    dates = {p.src.name: p.date.value.year for p in s.snapshot().photos if p.date}
+    assert dates["sea.jpg"] == 9999
+
+
+def test_dates_before_the_year_1000_can_be_shifted(et, tmp_path, root):
+    et.run("-overwrite_original", "-ExifIFD:DateTimeOriginal=0987:01:01 00:00:00", str(root / "trip" / "sea.jpg"))
+    s = session(et, tmp_path, root)
+    s.shift_dates([p.src for p in s.snapshot().photos if p.src.name == "sea.jpg"], timedelta(days=1))
+    assert [p.date.value.isoformat() for p in s.snapshot().photos if p.src.name == "sea.jpg"] == ["0987-01-02T00:00:00"]

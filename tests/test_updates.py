@@ -33,6 +33,21 @@ class FakeManager:
         FakeManager.downloads.append(info.TargetFullRelease.Version)
 
 
+class FakeApp:
+    """Stands in for velopack.App; `started` gets whether each start could apply an update."""
+
+    def __init__(self, started: list[bool]) -> None:
+        self.started = started
+        self.applies = True
+
+    def set_auto_apply_on_startup(self, apply: bool) -> "FakeApp":
+        self.applies = apply
+        return self
+
+    def run(self) -> None:
+        self.started.append(self.applies)
+
+
 @pytest.fixture
 def velopack(monkeypatch):
     FakeManager.made, FakeManager.downloads = [], []
@@ -40,7 +55,7 @@ def velopack(monkeypatch):
     FakeManager.fails = False
     started = []
     fake = SimpleNamespace(UpdateManager=FakeManager, GithubSource=lambda url: ("github", url),
-                           App=lambda: SimpleNamespace(run=lambda: started.append(True)))
+                           App=lambda: FakeApp(started))
     monkeypatch.setitem(sys.modules, "velopack", fake)
     monkeypatch.delenv(updates.SOURCE_ENV, raising=False)
     fake.started = started
@@ -77,6 +92,11 @@ def test_up_to_date_or_offline_gives_nothing(velopack, packaged, caplog):
     FakeManager.fails = True
     assert updates.download_update() is None
     assert "no network" in caplog.text
+
+
+def test_a_second_start_installs_nothing_under_the_open_window(velopack, packaged):
+    updates.handle_install_events(apply_update=False)
+    assert velopack.started == [False]
 
 
 def test_a_folder_of_releases_can_stand_in_for_github(velopack, packaged, monkeypatch, tmp_path):

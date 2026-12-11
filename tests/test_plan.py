@@ -1,5 +1,6 @@
 import dataclasses
 import shutil
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from app.jobs.plan import (
     RAW_HALF,
     VIDEO,
     PlanError,
+    _out_root,
+    unwritable,
     plan_batch,
     plan_scan,
     scan_inputs,
@@ -226,3 +229,34 @@ def test_hidden_files_left_out(et, tmp_path, fixtures_dir):
     batch = plan(et, tmp_path, [root])
     assert [j.src.name for j in batch.photos] == ["a.jpg"]
     assert not batch.copies and not batch.skipped
+
+
+def test_photos_from_the_desktop_and_downloads_are_saved_in_pictures(et, tmp_path, fixtures_dir, monkeypatch):
+    home = tmp_path / "Users" / "dad"
+    for name in ("Desktop", "Downloads"):
+        tree(home, fixtures_dir, {"a.jpg": "formats/small.jpg"}).rename(home / name)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr("app.jobs.plan.unwritable", lambda out: "denied" if out.parent == home.parent else None)
+    batch = plan_batch([home / "Desktop", home / "Downloads"], Settings(), empty_overrides(), et, tmp_path / "app")
+    assert batch.out_root == home / "Pictures" / "Photos (processed)"
+    assert [j.dst.relative_to(batch.out_root).as_posix() for j in batch.photos] == ["Desktop/a.jpg", "Downloads/a.jpg"]
+
+
+def test_photos_from_a_memory_card_are_saved_in_pictures(et, tmp_path, fixtures_dir, monkeypatch):
+    card = tmp_path / "Volumes" / "CARD"
+    tree(card.parent, fixtures_dir, {"DCIM/a.jpg": "formats/small.jpg"}).rename(card)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr("app.jobs.plan.unwritable", lambda out: "denied" if out.parent == card.parent else None)
+    batch = plan_batch([card], Settings(), empty_overrides(), et, tmp_path / "app")
+    assert batch.out_root == tmp_path / "home" / "Pictures" / "CARD (processed)"
+
+
+def test_a_whole_drive_is_saved_in_pictures(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    drive = Path(tmp_path.anchor)
+    assert _out_root(None, drive, [drive]) == tmp_path / "Pictures" / "Photos (processed)"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows has drives that are not there")
+def test_a_drive_that_is_not_there():
+    assert "Nothing can be saved in" in unwritable(Path("Q:/photos/out"))

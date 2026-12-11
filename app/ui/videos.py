@@ -4,6 +4,7 @@ the right, and a bottom bar that starts the run."""
 from __future__ import annotations
 
 import dataclasses
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QProgressBar, QSizePolicy, QStackedWidget, QToolButton, QWidget,
 )
 
+from app.jobs.plan import default_out_root, unwritable
 from app.ui.dialogs import Sheet, status_mark
 from app.ui.kit import FitScroll, Segmented, boxed, button, column, combo, icon_label, label, row, section
 from app.ui.player import FrameGrabber, Playback
@@ -41,6 +43,9 @@ QUALITIES = (  # the words shown, the CRF for H.264 and for HEVC (None is Auto),
 )
 CODECS = (("H.264", Codec.H264, "Plays on every phone, TV and computer."),
           ("HEVC (H.265)", Codec.HEVC, "Often a third smaller, but some older TVs and computers can't play it."))
+VIDEOS_FOLDER = "Videos" if sys.platform == "win32" else "Movies"
+SHOWN_NOTES = 6  # in the box at the end of a run
+SHOWN_SKIPPED = 2  # files that could not be added, named in the bottom bar
 MIN_KEPT = 0.2  # seconds a trimmed clip keeps at least
 DARK = "#14171B"
 
@@ -622,7 +627,7 @@ class VideosWorkspace(QWidget):
         for p in paths:
             p = Path(p)
             if p.is_dir():
-                files += sorted(f for f in p.rglob("*") if f.suffix.lower() in VIDEO_SUFFIXES and f.is_file())
+                files += sorted(f for f in p.rglob("[!.]*") if f.suffix.lower() in VIDEO_SUFFIXES and f.is_file())
             elif p.is_file():
                 files.append(p)
         skipped: list[str] = []
@@ -643,10 +648,10 @@ class VideosWorkspace(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         if self.out_root is None and self.clips():
-            first = self.clips()[0].src.parent
-            self.out_root = first.with_name(f"{first.name} (processed)")
+            self.out_root = default_out_root(self.clips()[0].src.parent, VIDEOS_FOLDER, "Videos")
         self._rebuild(first_new if at > first_new else self.current)
-        self.error = " ".join(skipped) if skipped else None
+        more = f" And {len(skipped) - SHOWN_SKIPPED:,} more like it." if len(skipped) > SHOWN_SKIPPED else ""
+        self.error = " ".join(skipped[:SHOWN_SKIPPED]) + more if skipped else None
         self._refresh()
         return skipped
 
@@ -923,6 +928,10 @@ class VideosWorkspace(QWidget):
         if not jobs or self.worker.running or self.blocked:
             return
         assert self.out_root is not None
+        if reason := unwritable(self.out_root):
+            self.error = reason
+            self._refresh()
+            return
         self.out_root.mkdir(parents=True, exist_ok=True)
         taken: set[Path] = set()
         placed = []
@@ -1041,8 +1050,9 @@ class VideoDoneDialog(Sheet):
     """What a video run made, the space it saved, and anything to look at."""
 
     def __init__(self, parent: QWidget | None, run: VideoRun) -> None:
-        ended = run.stopped or run.error is not None
-        title = "Stopped" if run.stopped else "Could not finish" if run.error else "All done"
+        ended = run.stopped or bool(run.errors)
+        title = ("Stopped" if run.stopped else "All done" if not run.errors
+                 else "Some videos couldn't be made" if run.results else "Could not finish")
         mark = status_mark("stop", WARN, WARN_SOFT) if ended else status_mark("check", OK, OK_SOFT)
         super().__init__(parent, title, 500, f"Saved to {run.out_root}", mark)
         before = sum(r.bytes_in for r in run.results)
@@ -1064,10 +1074,12 @@ class VideoDoneDialog(Sheet):
             grid.addWidget(label(name, "muted"), i, 0)
             grid.addWidget(label(value), i, 1)
         self.body.addLayout(grid)
-        notes = ([run.error] if run.error else []) + [w for r in run.results for w in r.warnings]
+        notes = [*run.errors, *(w for r in run.results for w in r.warnings)]
         if notes:
             box = column(spacing=4, margins=(14, 10, 14, 10))
-            for text in notes[:6]:
+            if len(notes) > SHOWN_NOTES:
+                notes[SHOWN_NOTES:] = [f"And {len(notes) - SHOWN_NOTES} more."]
+            for text in notes:
                 box.addLayout(row(icon_label("alert", WARN, 16), label(text, "small", wrap=True), spacing=8))
             self.body.addSpacing(6)
             self.body.addWidget(boxed(box, "warnbox"))

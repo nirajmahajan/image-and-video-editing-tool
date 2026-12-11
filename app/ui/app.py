@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QApplication
 from app.core.exiftool import ExifTool
 from app.core.place_index import PlaceIndex
 from app.core.thumbs import ThumbCache
+from app.single import OpenWindow
 from app.tools import app_data_dir
 from app.ui.theme import APP_TITLE, QSS, app_icon
 from app.ui.window import MainWindow
@@ -76,9 +77,13 @@ def _log_to_file(path: Path) -> None:
     handler = RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     logging.basicConfig(level=logging.INFO, handlers=[handler])
+    log = logging.getLogger("app")
+    sys.excepthook = lambda *error: log.error("Unexpected error", exc_info=error)
+    threading.excepthook = lambda e: log.error("Unexpected error in %s", e.thread and e.thread.name, exc_info=(
+        e.exc_type, e.exc_value or e.exc_type(), e.exc_traceback))
 
 
-def main() -> int:
+def main(open_window: OpenWindow | None = None) -> int:
     if len(sys.argv) == 3 and sys.argv[1] == "--selftest":
         from app.selftest import run
 
@@ -96,6 +101,8 @@ def main() -> int:
             window.show()
         # Folders, photos or videos dropped on the app's icon, or opened with it, arrive as arguments.
         window.open_paths([Path(a) for a in app.arguments()[1:] if Path(a).exists()])
+        open_window = open_window or OpenWindow()
+        open_window.asked.connect(window.come_forward)
         updates = UpdateCheck()
         updates.ready.connect(window.show_update_ready)
         updates.start()

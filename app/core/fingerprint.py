@@ -50,8 +50,9 @@ def read_fingerprint(tags: Mapping[str, object]) -> Fingerprint | None:
 
 
 def image_hash(et: ExifTool, path: Path) -> str:
-    """SHA-256 of the image data alone, which metadata edits by any program leave unchanged."""
-    return et.run("-s3", "-api", "ImageHashType=SHA256", "-ImageDataHash", str(path)).strip()
+    """SHA-256 of the image data alone, which metadata edits by any program leave unchanged; "" when ExifTool cannot
+    tell the image data apart."""
+    return et.query("-s3", "-api", "ImageHashType=SHA256", "-ImageDataHash", str(path)).strip()
 
 
 def origin(et: ExifTool, p: Probe, current_hash: str) -> Origin:

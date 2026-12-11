@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 import time
 import urllib.parse
@@ -21,9 +22,13 @@ from app.core.dates import CaptureDate
 from app.core.exiftool import ExifTool, ExifToolError
 from app.core.probe import Probe
 
+log = logging.getLogger(__name__)
 StampField = Literal["place", "date", "owner", "caption"]
 BORROW_WINDOW = timedelta(hours=2)
 _NO_PLACE = "No suitable location in Geolocation database"
+_SAVE_EVERY_S = 5.0  # writing the whole cache after each of thousands of places would take longer than finding them
+_ONLINE_TIMEOUT_S = 10
+_ONLINE_RETRY_S = 60.0  # after a lookup failed, how long the rest of the photos go without
 
 
 class PlaceSource(StrEnum):
@@ -91,25 +96,26 @@ class OverrideStore:
         return self._dir / f"{key}.json"
 
     def load(self, input_root: Path) -> Overrides:
-        overrides = empty_overrides()
-        file = self._file(input_root)
-        if not file.exists():
-            return overrides
         root = input_root.resolve()
-        for name, data in json.loads(file.read_text(encoding="utf-8"))["fields"].items():
-            overrides[name] = FieldOverrides(
+        try:
+            fields = json.loads(self._file(input_root).read_text(encoding="utf-8"))["fields"]
+            return empty_overrides() | {name: FieldOverrides(
                 photo=dict(data["photo"]),
                 folder={root / rel: text for rel, text in data["folder"].items()},
                 session=data["session"],
-            )
-        return overrides
+            ) for name, data in fields.items()}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError, LookupError, AttributeError):  # cut short by a power failure
+            log.warning("What was remembered for %s could not be read", root, exc_info=True)
+        return empty_overrides()
 
     def save(self, input_root: Path, o: Overrides) -> None:
         root = input_root.resolve()
         fields = {
             name: {
                 "photo": fo.photo,
-                "folder": {f.resolve().relative_to(root).as_posix(): text for f, text in fo.folder.items()},
+                "folder": {_relative(f.resolve(), root): text for f, text in fo.folder.items()},
                 "session": fo.session,
             }
             for name, fo in o.items()
@@ -122,13 +128,25 @@ class OverrideStore:
         part.replace(file)
 
 
+def _relative(folder: Path, root: Path) -> str:
+    """`folder` from `root`, or in full when it is elsewhere: in an input since removed, or on another drive."""
+    return (folder.relative_to(root) if folder.is_relative_to(root) else folder).as_posix()
+
+
 class _JsonCache:
+    """A dictionary kept in a file. The file only saves time, so one that cannot be read or written is done without."""
+
     def __init__(self, path: Path | None) -> None:
         self._path = path
         self._lock = threading.Lock()
-        self._data: dict[str, Any] = (
-            json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
-        )
+        self._data: dict[str, Any] = {}
+        self._unsaved = False
+        self._saved_at = time.monotonic()
+        try:
+            stored = json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else {}
+            self._data = {k: v for k, v in stored.items() if v is None or isinstance(v, dict)}
+        except (OSError, ValueError, AttributeError):
+            log.warning("%s could not be read", path, exc_info=True)
 
     def get(self, key: str) -> Any:
         return self._data.get(key)
@@ -139,11 +157,23 @@ class _JsonCache:
     def put(self, key: str, value: Any) -> None:
         with self._lock:
             self._data[key] = value
-            if self._path:
+            self._unsaved = True
+        if time.monotonic() - self._saved_at >= _SAVE_EVERY_S:
+            self.save()
+
+    def save(self) -> None:
+        with self._lock:
+            if not self._path or not self._unsaved:
+                return
+            self._unsaved = False
+            self._saved_at = time.monotonic()
+            try:
                 self._path.parent.mkdir(parents=True, exist_ok=True)
                 part = self._path.with_suffix(".part")
                 part.write_text(json.dumps(self._data, ensure_ascii=False), encoding="utf-8")
                 part.replace(self._path)
+            except OSError:
+                log.warning("%s could not be saved", self._path, exc_info=True)
 
 
 def _key(lat: float, lon: float) -> str:
@@ -171,6 +201,10 @@ class Geolocator:
             self._cache.put(key, self._query(lat, lon))
         return _place(PlaceSource.AUTO, self._cache.get(key))
 
+    def save(self) -> None:
+        """Keeps what was found for the next start."""
+        self._cache.save()
+
     def _query(self, lat: float, lon: float) -> dict[str, Any] | None:
         try:
             out = self._et.run(
@@ -194,12 +228,15 @@ class Geolocator:
 
 def _nominatim(url: str) -> dict[str, Any]:
     request = urllib.request.Request(url, headers={"User-Agent": f"image-and-video-editing-tool/{__version__}"})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=_ONLINE_TIMEOUT_S) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
 class OnlineGeocoder:
-    """OpenStreetMap Nominatim: names landmarks and neighbourhoods. Off unless the user turns it on."""
+    """OpenStreetMap Nominatim: names landmarks and neighbourhoods. Off unless the user turns it on.
+
+    Without a network it finds nothing, and the caller's offline database names the place instead.
+    """
 
     def __init__(self, cache_file: Path | None = None, fetch: Callable[[str], dict[str, Any]] = _nominatim,
                  min_interval: float = 1.0) -> None:
@@ -207,13 +244,22 @@ class OnlineGeocoder:
         self._fetch = fetch
         self._min_interval = min_interval
         self._last = 0.0
+        self._retry_at = 0.0
         self._lock = threading.Lock()
 
     def lookup(self, lat: float, lon: float) -> Place | None:
         key = _key(lat, lon)
-        if key not in self._cache:
-            self._cache.put(key, self._query(*map(float, key.split(","))))
+        if key not in self._cache and time.monotonic() >= self._retry_at:
+            try:
+                self._cache.put(key, self._query(*map(float, key.split(","))))
+            except (OSError, ValueError, AttributeError) as e:  # no network, or an answer that is not a place
+                log.warning("No online place names for now: %s", e)
+                self._retry_at = time.monotonic() + _ONLINE_RETRY_S
         return _place(PlaceSource.ONLINE, self._cache.get(key))
+
+    def save(self) -> None:
+        """Keeps what was found for the next start."""
+        self._cache.save()
 
     def _query(self, lat: float, lon: float) -> dict[str, Any] | None:
         with self._lock:

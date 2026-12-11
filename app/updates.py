@@ -17,12 +17,13 @@ def packaged() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
-def handle_install_events() -> None:
-    """Velopack's install, update and uninstall steps, and applying a downloaded update; either may restart the app."""
+def handle_install_events(apply_update: bool = True) -> None:
+    """Velopack's install, update and uninstall steps, and applying a downloaded update; either may restart the app.
+    Applying one closes every window of the app."""
     if packaged():
         import velopack
 
-        velopack.App().run()
+        velopack.App().set_auto_apply_on_startup(apply_update).run()
 
 
 def _manager() -> Any:

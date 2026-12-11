@@ -73,10 +73,10 @@ def draw_card(card: TitleCard, width: int, height: int, white: int = 255) -> Ima
     image = Image.new("RGB", (width, height), (BACKGROUND,) * 3)
     draw = ImageDraw.Draw(image)
     title_px, sub_px = max(8, round(height * TITLE_PX)), max(6, round(height * SUBTITLE_PX))
-    subtitle = card.subtitle.strip()
+    title, subtitle = (" ".join(text.split()) for text in (card.title, card.subtitle))  # tabs can't be drawn
     block = title_px * _CAP_HEIGHT + (sub_px * (LINE_GAP + _CAP_HEIGHT) if subtitle else 0)
     baseline = (height - block) / 2 + title_px * _CAP_HEIGHT
-    _line(draw, card.title.strip(), "Bold", title_px, baseline, width, white)
+    _line(draw, title, "Bold", title_px, baseline, width, white)
     if subtitle:
         _line(draw, subtitle, "Regular", sub_px, baseline + sub_px * (LINE_GAP + _CAP_HEIGHT), width,
               round(white * SUBTITLE_SHADE))

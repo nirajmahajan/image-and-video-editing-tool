@@ -173,8 +173,12 @@ def settings_from_json(data: dict[str, Any]) -> Settings:
 def load_prefs(app_dir: Path) -> Prefs:
     try:
         data = json.loads((app_dir / PREFS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _prefs_from_json(data)
+    except (OSError, ValueError, TypeError, AttributeError):
         return Prefs()
+
+
+def _prefs_from_json(data: dict[str, Any]) -> Prefs:
     defaults = Prefs()
     preset = data.get("preset")
     settings = settings_from_json(data.get("settings") or {})

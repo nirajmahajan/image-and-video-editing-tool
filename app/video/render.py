@@ -12,7 +12,7 @@ from app.video import auto
 from app.video.ffmpeg import run_ffmpeg
 from app.video.graph import build, canvas_for, timeline, video_codec_args, write_cards
 from app.video.meta import copy_metadata
-from app.video.model import Cancelled, Clip, Codec, Item, RenderResult, VideoError, VideoSettings
+from app.video.model import Cancelled, Clip, Codec, DiskFull, Item, RenderResult, VideoError, VideoSettings
 from app.video.probe import probe
 
 Progress = Callable[[str, float], None]  # a stage's words, and 0..1 of the whole run
@@ -20,6 +20,9 @@ FINDING = "Finding the best quality"
 SAVING = "Saving"
 AUDIO_BITRATE = "160k"
 HDR_AS_HEVC = "HDR videos are saved as HEVC (H.265), which keeps their colours; H.264 can't."
+HIGH = {Codec.H264: 18, Codec.HEVC: 20}
+NOT_FOUND = "The best quality for {} couldn't be found, so High was used."
+DAMAGED = "Part of {} may freeze or skip: a video in it is damaged. Compare it with the original."
 # Auto's search reads each second of samples about this many times (reference, encodes, scores)
 # for every time the save reads a second of the video.
 SEARCH_COST = 12
@@ -49,17 +52,25 @@ def render(items: Sequence[Item], dst: Path, settings: VideoSettings, progress: 
                 sampled = auto.samples(tl)
                 search = SEARCH_COST * sampled.seconds
                 share = search / (search + tl.seconds)
-                crf, vmaf = auto.find_crf(sampled, codec, folder, cancel, lambda f: progress(FINDING, share * f))
+                try:
+                    crf, vmaf = auto.find_crf(sampled, codec, folder, cancel, lambda f: progress(FINDING, share * f))
+                except DiskFull:
+                    raise
+                except VideoError:  # a sample fell on a damaged part
+                    crf, vmaf = HIGH[codec], None
+                    warnings.append(NOT_FOUND.format(dst.name))
             else:
                 share, crf, vmaf = 0.0, settings.crf, None
             progress(SAVING, share)
             g = build(tl, write_cards(tl, folder), tl.has_audio)
             audio = ["-map", g.audio, "-c:a", "aac", "-b:a", AUDIO_BITRATE, "-flags:a", "+bitexact"] if g.audio else []
-            run_ffmpeg([*g.inputs, "-filter_complex", g.filter, "-map", g.video, *audio,
-                        *video_codec_args(codec, crf, tl.canvas), "-map_metadata", str(g.first_clip_input),
-                        "-map_chapters", "-1", "-movflags", "+faststart", "-fflags", "+bitexact", "-f", "mp4",
-                        str(part)],
-                       cancel, tl.seconds, lambda f: progress(SAVING, share + (1 - share) * ENCODE_SHARE * f))
+            problems = run_ffmpeg(
+                [*g.inputs, "-filter_complex", g.filter, "-map", g.video, *audio,
+                 *video_codec_args(codec, crf, tl.canvas), "-map_metadata", str(g.first_clip_input),
+                 "-map_chapters", "-1", "-movflags", "+faststart", "-fflags", "+bitexact", "-f", "mp4", str(part)],
+                cancel, tl.seconds, lambda f: progress(SAVING, share + (1 - share) * ENCODE_SHARE * f))
+        if problems.strip():
+            warnings.append(DAMAGED.format(dst.name))
         first = tl.segments[g.first_clip_input]
         assert isinstance(first.item, Clip)
         warnings += copy_metadata(first.item.src, part, first.start)
