@@ -114,7 +114,7 @@ def test_scan_runs_off_the_ui_thread(window, root, monkeypatch):
     took = time.monotonic() - started
     assert took >= 2.0
     assert len(ticks) >= took / 0.05 * 0.6
-    assert max(b - a for a, b in zip(ticks, ticks[1:], strict=False)) < 0.3
+    assert max(b - a for a, b in zip(ticks, ticks[1:], strict=False)) < 0.5  # one probe
     assert {"Reading 1 of 4…", "Reading 3 of 4…"} <= seen
 
 

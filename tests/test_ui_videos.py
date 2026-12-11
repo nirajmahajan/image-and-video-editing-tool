@@ -256,10 +256,11 @@ def test_start_waits_while_photos_are_processed(workspace, tmp_path):
 
 
 def test_frame_grabber_keeps_every_thumbnail_but_scrubbing_only_the_newest(qapp):
-    gate = threading.Event()
+    grabbing, gate = threading.Event(), threading.Event()
 
     def slow(path, seconds, max_side):
-        gate.wait(5)
+        grabbing.set()
+        gate.wait(20)
         return grey_frame(path, seconds, max_side)
 
     for newest_only, expected in ((False, [0.0, 1.0, 2.0, 3.0]), (True, [0.0, 3.0])):
@@ -267,9 +268,10 @@ def test_frame_grabber_keeps_every_thumbnail_but_scrubbing_only_the_newest(qapp)
         grabber = FrameGrabber(slow, newest_only=newest_only)
         grabber.grabbed.connect(lambda _p, s, _i: got.append(s))
         gate.clear()
+        grabbing.clear()
         for s in (0.0, 1.0, 2.0, 3.0):
             grabber.request(Path("a.mp4"), s)
-            QTest.qWait(20)  # the first is being grabbed while the rest wait
+            assert grabbing.wait(20)  # the first is being grabbed while the rest wait
         gate.set()
         wait_until(lambda: got and got[-1] == 3.0)
         grabber.stop()
