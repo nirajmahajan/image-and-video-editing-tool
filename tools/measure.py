@@ -19,7 +19,6 @@ from pathlib import Path
 
 import psutil
 
-from app.core.settings import DEFAULT_OWNER
 from app.core.exiftool import ExifTool
 from app.core.places import empty_overrides
 from app.core.settings import Settings
@@ -63,7 +62,7 @@ def _peak_bytes() -> int:
 def measure(path: Path, work: Path) -> Measurement:
     settings = Settings(out_root=work / "out")
     overrides = empty_overrides()
-    overrides["owner"].session = DEFAULT_OWNER
+    overrides["owner"].session = "© RVM"  # a full three-line stamp, the heaviest the defaults draw
     with ExifTool() as et:
         job = plan_batch([path], settings, overrides, et, work / "app").photos[0]
         base = _peak_bytes()
