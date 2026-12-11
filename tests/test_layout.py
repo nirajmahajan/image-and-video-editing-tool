@@ -105,6 +105,18 @@ def test_sizes_proportional():
             assert abs(got * base / short - ref) <= 1.5, (short, values, measured[0])
 
 
+@pytest.mark.parametrize("kind", ["none", "classic", "band"])
+def test_a_small_copy_shows_the_stamp_as_the_output_shrunk(kind):
+    """On a screen at 100% the preview is a few hundred pixels: its stamp must not be redrawn at a few pixels."""
+    grey = np.full((3000, 4000, 3), 128, np.uint8)
+    output, _ = compose(grey, None, LINES, StampStyle(), FrameStyle(kind))
+    small, _ = compose(grey[:225, :300], None, LINES, StampStyle(), FrameStyle(kind), full_short=3000)
+    shrunk = np.asarray(Image.fromarray(output).resize(small.shape[1::-1], Image.Resampling.LANCZOS))
+    corner = (slice(-40, None), slice(-120, None))
+    diff = np.abs(small[corner].astype(int) - shrunk[corner].astype(int)).mean()
+    assert diff < 5, diff  # redrawn at 6 px it was 9 to 37 off, and its lines ran into each other
+
+
 def test_auto_colour():
     for level, expect_light in ((20, True), (235, False)):
         flat = np.full((800, 1200, 3), level, np.uint8)

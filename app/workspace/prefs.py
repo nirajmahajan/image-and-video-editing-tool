@@ -10,7 +10,6 @@ from typing import Any
 
 from app.core.settings import (
     DATE_FORMATS,
-    DEFAULT_OWNER,
     DEFAULT_PASS_MARK,
     DEFAULT_TEMPLATE,
     FrameStyle,
@@ -20,8 +19,9 @@ from app.core.settings import (
 )
 
 PREFS_FILE = "prefs.json"
-PREFS_VERSION = 2
+PREFS_VERSION = 3
 OLD_DEFAULT_PASS_MARK = 90.0  # version 1 saved it with every setting, so a 90 there is the old default, not a choice
+OLD_DEFAULT_OWNER = "© RVM"  # the owner line before version 3, saved whether chosen or not
 SAVED_PLACES_MAX = 50
 DEFAULT_PRESET = "Google Photos"
 
@@ -74,7 +74,7 @@ def same_place(a: str, b: str) -> bool:
 class Prefs:
     settings: Settings = field(default_factory=lambda: apply_preset(Settings(), DEFAULT_PRESET))
     preset: str = DEFAULT_PRESET
-    owner: str = DEFAULT_OWNER
+    owner: str = ""
     saved_places: list[str] = field(default_factory=list)  # most recent first
     window: dict[str, int] = field(default_factory=dict)
 
@@ -184,10 +184,13 @@ def _prefs_from_json(data: dict[str, Any]) -> Prefs:
     settings = settings_from_json(data.get("settings") or {})
     if data.get("version", 1) < 2 and settings.pass_mark == OLD_DEFAULT_PASS_MARK:
         settings = dataclasses.replace(settings, pass_mark=DEFAULT_PASS_MARK)
+    owner = str(data.get("owner", defaults.owner))
+    if data.get("version", 1) < 3 and owner == OLD_DEFAULT_OWNER:
+        owner = defaults.owner
     return Prefs(
         settings=settings,
         preset=preset if preset in PRESETS else defaults.preset,
-        owner=str(data.get("owner", defaults.owner)),
+        owner=owner,
         saved_places=[str(p) for p in data.get("saved_places", [])][:SAVED_PLACES_MAX],
         window={str(k): int(v) for k, v in (data.get("window") or {}).items()},
     )

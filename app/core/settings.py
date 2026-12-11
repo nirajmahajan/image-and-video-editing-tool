@@ -14,7 +14,6 @@ Corner = Literal["tl", "tr", "bl", "br"]
 RGB = tuple[int, int, int]
 Resize = Literal["none"] | tuple[Literal["long", "pct"], int]
 DATE_FORMATS = ("8 Aug 2024", "08/08/2024", "8 August 2024")
-DEFAULT_OWNER = "© RVM"
 
 
 class Mode(StrEnum):

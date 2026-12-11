@@ -87,7 +87,7 @@ def test_no_place_photo_has_no_place_line(tmp_path, fixtures_dir, et):
     root = tree(tmp_path, fixtures_dir, {"pune.jpg": "metadata/gps_city.jpg", "near.jpg": "formats/small.jpg"})
     for name, day in (("pune.jpg", 2), ("near.jpg", 9)):  # a week apart, so the second borrows no place
         et.run("-overwrite_original", f"-DateTimeOriginal=2024:11:0{day} 09:14:00", str(root / name))
-    session = Session(et, tmp_path / "app", Prefs())
+    session = Session(et, tmp_path / "app", Prefs(owner="© RVM"))
     session.set_inputs([root])
     infos = {p.src.name: p for p in session.snapshot().photos}
     pune, near = infos["pune.jpg"], infos["near.jpg"]

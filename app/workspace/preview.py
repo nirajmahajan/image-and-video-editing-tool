@@ -34,8 +34,7 @@ class _Source:
 class Previewer:
     """Keeps the last photo decoded, so changing a setting redraws without reading the file again.
 
-    The whole-photo picture is drawn on a small copy: every size the stamp and frame use is a share of the short
-    side, so it looks as the full-size output does.
+    The whole-photo picture is drawn on a small copy, with the frame and stamp of the full-size output shrunk to fit it.
     """
 
     def __init__(self, decoder: Decoder = decode) -> None:

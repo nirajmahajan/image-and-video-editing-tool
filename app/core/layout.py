@@ -153,24 +153,27 @@ def compose(pixels: np.ndarray, icc: bytes | None, lines: tuple[str, ...], stamp
             frame: FrameStyle, full_short: int | None = None) -> tuple[np.ndarray, bytes | None]:
     """The framed and stamped picture, and the colour profile its pixels are in.
 
-    `full_short` is the short side of the output a small copy stands for: its frame is the output's, scaled down.
+    `full_short` is the short side of the output a small copy stands for: its frame and stamp are the output's, drawn
+    at the output's size and shrunk with the photo, so the small copy shows them as the output does.
     """
     colours = [frame.colour] + ([stamp.colour] if stamp.colour != "auto" else [])
     if pixels.ndim == 2 and any(len(set(c)) > 1 for c in colours):
         pixels, icc = _gray_to_rgb(pixels, icc)
     h, w = pixels.shape[:2]
     short = min(h, w)
-    font_px = max(6.0, short * stamp.size_pct / 100)
+    scale = short / full_short if full_short else 1.0
+    font_px = max(6.0, (full_short or short) * stamp.size_pct / 100)
     edge = frame_edge(full_short or short, frame)
     if full_short and edge:
-        edge = max(1, round(edge * short / full_short))
+        edge = max(1, round(edge * scale))
     text = _TextBlock(lines, font_px, stamp.corner[1] == "l") if lines else None
-    if text and text.width > w - 2 * round(font_px * MARGIN):
-        text = text.fitted(w - 2 * round(font_px * MARGIN))
+    room = round(w / scale) - 2 * round(font_px * MARGIN)
+    if text and text.width > room:
+        text = text.fitted(room)
 
     band = 0
     if frame.kind == "band":
-        band = max(edge, text.height + 2 * round(text.font_px * BAND_PADDING)) if text else edge
+        band = max(edge, round((text.height + 2 * round(text.font_px * BAND_PADDING)) * scale)) if text else edge
     border = 2 * edge if frame.kind == "classic" else edge
     canvas = np.empty((h + 2 * border + (band - edge if frame.kind == "band" else 0), w + 2 * border,
                        *pixels.shape[2:]), dtype=pixels.dtype)
@@ -183,34 +186,51 @@ def compose(pixels: np.ndarray, icc: bytes | None, lines: tuple[str, ...], stamp
     if text:
         if frame.kind == "band":
             colour = stamp.colour if stamp.colour != "auto" else _contrasting(frame.colour)
-            x = photo.x0 if stamp.corner[1] == "l" else photo.x1 - text.width
-            y = photo.y1 + (canvas.shape[0] - photo.y1 - text.height) // 2
-            _paint(canvas, text.mask, x, y, _colour_value(colour, icc, canvas), 1.0)
+            ink = _scaled(text.mask, scale)
+            x = photo.x0 if stamp.corner[1] == "l" else photo.x1 - ink.shape[1]
+            y = photo.y1 + (canvas.shape[0] - photo.y1 - ink.shape[0]) // 2
+            _paint(canvas, ink, x, y, _colour_value(colour, icc, canvas), 1.0)
         else:
-            _stamp_on_photo(canvas, photo, text, stamp, icc)
+            _stamp_on_photo(canvas, photo, text, stamp, icc, scale)
     return canvas, icc
 
 
-def _stamp_on_photo(canvas: np.ndarray, photo: _Box, text: _TextBlock, stamp: StampStyle, icc: bytes | None) -> None:
-    margin = round(text.font_px * MARGIN)
-    x = photo.x0 + margin if stamp.corner[1] == "l" else photo.x1 - margin - text.width
-    y = photo.y0 + margin if stamp.corner[0] == "t" else photo.y1 - margin - text.height
-    pad = math.ceil(text.font_px * 0.4)
-    behind = canvas[max(0, y - pad):y + text.height + pad, max(0, x - pad):x + text.width + pad]
+def _stamp_on_photo(canvas: np.ndarray, photo: _Box, text: _TextBlock, stamp: StampStyle, icc: bytes | None,
+                    scale: float) -> None:
+    """Draws the text and its shadow at `text`'s own size, shrunk by `scale` onto a small copy of the output."""
+    radius = text.font_px * 0.08
+    spread = math.ceil(radius * 3)
+    offset = max(1, round(text.font_px * 0.04))
+    size = (text.height + 2 * spread + offset, text.width + 2 * spread + offset)
+    ink, shadow = np.zeros(size, np.uint8), np.zeros(size, np.uint8)
+    ink[spread:spread + text.height, spread:spread + text.width] = text.mask
+    shadow[spread + offset:spread + offset + text.height, spread + offset:spread + offset + text.width] = text.mask
+    shadow = np.asarray(Image.fromarray(shadow).filter(ImageFilter.GaussianBlur(radius)))
+    ink, shadow = _scaled(ink, scale), _scaled(shadow, scale)
+    width, height, spread = round(text.width * scale), round(text.height * scale), round(spread * scale)
+
+    margin = round(text.font_px * MARGIN * scale)
+    x = photo.x0 + margin if stamp.corner[1] == "l" else photo.x1 - margin - width
+    y = photo.y0 + margin if stamp.corner[0] == "t" else photo.y1 - margin - height
+    pad = math.ceil(text.font_px * 0.4 * scale)
+    behind = canvas[max(0, y - pad):y + height + pad, max(0, x - pad):x + width + pad]
     light = stamp.colour == "auto" and _luma(behind) < DARK_BACKGROUND_BELOW
     colour = stamp.colour if stamp.colour != "auto" else (LIGHT_TEXT if light else DARK_TEXT)
     halo = _contrasting(colour)
     if stamp.backing:
-        box = Image.new("L", (text.width + 2 * pad, text.height + 2 * pad), 0)
+        box = Image.new("L", (width + 2 * pad, height + 2 * pad), 0)
         ImageDraw.Draw(box).rounded_rectangle([0, 0, box.width - 1, box.height - 1], radius=pad, fill=255)
         _paint(canvas, np.asarray(box), x - pad, y - pad, _colour_value(halo, icc, canvas), 0.4)
-    radius = text.font_px * 0.08
-    spread = math.ceil(radius * 3)
-    shadow = Image.fromarray(np.pad(text.mask, spread)).filter(ImageFilter.GaussianBlur(radius))
-    offset = max(1, round(text.font_px * 0.04))
-    _paint(canvas, np.asarray(shadow), x - spread + offset, y - spread + offset, _colour_value(halo, icc, canvas),
-           0.45)
-    _paint(canvas, text.mask, x, y, _colour_value(colour, icc, canvas), 1.0)
+    _paint(canvas, shadow, x - spread, y - spread, _colour_value(halo, icc, canvas), 0.45)
+    _paint(canvas, ink, x - spread, y - spread, _colour_value(colour, icc, canvas), 1.0)
+
+
+def _scaled(mask: np.ndarray, scale: float) -> np.ndarray:
+    if scale == 1:
+        return mask
+    h, w = mask.shape
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    return np.asarray(Image.fromarray(mask).resize(size, Image.Resampling.LANCZOS))
 
 
 def _paint(canvas: np.ndarray, mask: np.ndarray, x: int, y: int, colour: np.ndarray, opacity: float) -> None:

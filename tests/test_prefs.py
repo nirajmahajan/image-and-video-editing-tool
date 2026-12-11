@@ -54,6 +54,20 @@ def test_old_default_pass_mark_moves_to_the_new_one(tmp_path):
     assert load_prefs(tmp_path).settings.pass_mark == 90
 
 
+def test_new_users_get_no_owner_line_and_the_old_default_one_goes(tmp_path):
+    def loaded(data):
+        (tmp_path / "prefs.json").write_text(json.dumps(data), encoding="utf-8")
+        return load_prefs(tmp_path)
+
+    fresh = load_prefs(tmp_path / "none yet")
+    assert fresh.owner == ""
+    assert fresh.settings.frame.kind == "classic" and fresh.settings.mode is Mode.AUTO
+    assert loaded({"version": 2, "owner": "© RVM"}).owner == ""  # saved by 0.1.2 and before, chosen or not
+    assert loaded({"version": 2, "owner": "© Vijay"}).owner == "© Vijay"
+    save_prefs(tmp_path, Prefs(owner="© RVM"))
+    assert load_prefs(tmp_path).owner == "© RVM"  # typed in after this version
+
+
 def test_prefs_roundtrip(tmp_path):
     p = Prefs(preset="Print", owner="© RVM 2", saved_places=["Goa", "Pune"], window={"w": 1366, "h": 768})
     p.settings = apply_preset(p.settings, "Print")

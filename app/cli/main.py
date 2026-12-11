@@ -15,7 +15,7 @@ from typing import Any
 from app.core.encode import GRID
 from app.core.exiftool import ExifTool, ExifToolMissing
 from app.core.places import Overrides, content_hash, empty_overrides
-from app.core.settings import DATE_FORMATS, DEFAULT_OWNER, FrameStyle, Mode, Resize, Settings, StampStyle
+from app.core.settings import DATE_FORMATS, FrameStyle, Mode, Resize, Settings, StampStyle
 from app.jobs.pipeline import FileResult
 from app.jobs.plan import MB, PlanError, plan_batch
 from app.jobs.report import write_report
@@ -62,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     p = commands.add_parser("process", help="process photos and folders into an output folder")
     p.add_argument("inputs", nargs="+", type=Path, metavar="INPUT", help="photos or folders (searched recursively)")
     p.add_argument("--out", type=Path, help='output folder; default "<input> (processed)" beside the input')
-    p.add_argument("--owner", help=f'owner line; default "{DEFAULT_OWNER}", "" for none')
+    p.add_argument("--owner", help='owner line, such as "© RVM"; none by default')
     p.add_argument("--place", help="one place for every photo instead of the automatic one")
     p.add_argument("--place-for", type=_place_for, action="append", default=[], metavar="PATH=TEXT",
                    help="a place for one photo or every photo under a folder (repeatable)")
@@ -89,8 +89,7 @@ def _settings(args: argparse.Namespace) -> Settings:
 
 def _overrides(args: argparse.Namespace) -> Overrides:
     o = empty_overrides()
-    owner = DEFAULT_OWNER if args.owner is None else args.owner.strip()
-    o["owner"].session = owner or None
+    o["owner"].session = (args.owner or "").strip() or None
     if args.place:
         o["place"].session = args.place.strip()
     for path, text in args.place_for:
