@@ -29,7 +29,7 @@ from app.video.cards import draw_card
 from app.video.graph import kept_seconds
 from app.video.model import Clip, Codec, Crop, Item, TitleCard, VideoError, VideoSettings
 from app.video.probe import VideoInfo, probe
-from app.video.render import output_size
+from app.video.render import HIGH, output_size
 
 LIST_WIDTH, OUTPUT_WIDTH = 320, 300
 VIDEO_TYPES = "Videos (*.mp4 *.mov *.m4v *.3gp *.avi *.mkv *.mts *.m2ts *.webm *.wmv *.mpg *.mpeg)"
@@ -37,7 +37,7 @@ VIDEO_SUFFIXES = {s.strip("*") for s in VIDEO_TYPES.split("(")[1].rstrip(")").sp
 QUALITIES = (  # the words shown, the CRF for H.264 and for HEVC (None is Auto), and what it means
     ("Auto", None, None, "Tries a few short parts of each video and picks the smallest file that still looks the "
                          "same."),
-    ("High", 18, 20, "Bigger files that keep the finest detail."),
+    ("High", HIGH[Codec.H264], HIGH[Codec.HEVC], "Bigger files that keep the finest detail."),
     ("Balanced", 23, 26, "Smaller files; the finest detail may soften a little."),
     ("Small", 28, 30, "The smallest files; some loss may show in fast movement."),
 )

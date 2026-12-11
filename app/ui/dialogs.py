@@ -108,6 +108,11 @@ class Sheet(QDialog):
             self.move(centre.x() - self.width() // 2, centre.y() - self.height() // 2 - 30)
         super().showEvent(e)
 
+    def exec(self) -> int:
+        result = super().exec()
+        self.deleteLater()  # once its caller has read the answer; its parent would keep it until the app quits
+        return result
+
     def done(self, result: int) -> None:
         if self._dim is not None:
             self._dim.deleteLater()

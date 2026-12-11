@@ -3,11 +3,14 @@ import dataclasses
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
 
 from app.jobs.pipeline import RAW_PREVIEW_USED
 from app.ui.dialogs import DoneDialog
 from app.ui.settings_panel import QUALITIES
 from app.workspace.prefs import PREFS_FILE
+from app.workspace.run import RunSummary
 from app.workspace.session import Session
 from tests.conftest import settled, wait_until
 from tests.test_plan import tree
@@ -179,3 +182,9 @@ def test_raw_preview_badge_after_run(window, tmp_path, raw, monkeypatch):
     summary, look = finished(window, answers)
     assert RAW_PREVIEW_USED in summary.results[0].warnings and look == 1
     assert "raw preview" in window.photos.grid._badges[root / "cut.dng"]
+
+
+def test_a_dialog_is_freed_once_answered(window, tmp_path):
+    QTimer.singleShot(50, lambda: QApplication.activeModalWidget().buttons_by_action["folder"].click())
+    assert DoneDialog(window, RunSummary((), 0, tmp_path, None, 1.0, False), 0).choice() == "folder"
+    wait_until(lambda: not window.findChildren(DoneDialog))
